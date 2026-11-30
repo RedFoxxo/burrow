@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::json;
 
 /// The LeafWiki release burrow is tested against. Moving it is a deliberate change.
-pub const LEAFWIKI_VERSION: &str = "v0.14.2";
+pub const LEAFWIKI_VERSION: &str = "v0.15.0";
 
 pub struct Account {
     pub username: &'static str,

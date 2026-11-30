@@ -36,10 +36,10 @@ ring, `serde_json`, `regex`. No other runtime dependency. `tests/wiki/` runs
 the built executable over stdio against a real LeafWiki (`cargo test --
 --include-ignored`).
 
-## LeafWiki API facts (v0.14.2)
+## LeafWiki API facts (v0.15.0)
 
 There is no complete API description: `docs/api/swagger.json` on LeafWiki's
-`main` covers 12 read routes and is absent from the v0.14.2 tag. Routes come
+`main` covers 12 read routes and was absent from the v0.14.2 tag. Routes come
 from `internal/wiki/*/routes.go` at the tag; shapes from a running instance.
 
 - **Sign-in**: `GET /api/config` sets the CSRF cookie and answers
@@ -49,10 +49,12 @@ from `internal/wiki/*/routes.go` at the tag; shapes from a running instance.
   `POST /api/auth/refresh-token` renews both (the refresh token rotates); 422
   without a refresh cookie. Cookies are `leafwiki_csrf`, `leafwiki_at`,
   `leafwiki_rt` over http and `__Host-`-prefixed over https.
-- **Lockout**: 5 failed sign-ins lock the account for 15 minutes (401
-  `auth_account_locked`); login is also limited to 10 per 5 minutes per IP.
-  A wrong password answers 401 `auth_invalid_credentials`.
-- **API keys** are experimental in v0.14.2 (`--enable-api-key-management`):
+- **Failed sign-ins**: since v0.15.0 there is no hard lockout. Wrong passwords
+  slow down only that client (5 s, doubling up to 15 minutes), and a throttled
+  login answers like a wrong password: 401 `auth_invalid_credentials`
+  (`auth_account_locked` is gone). v0.14.2 locked the account for 15 minutes
+  after 5 failures. Login is also rate-limited per client address.
+- **API keys** are experimental (`--enable-api-key-management`, as of v0.14.2):
   `Authorization: Bearer lw_…`, CSRF skipped, rights = role(user) ∩ role(key).
   burrow does not use them yet.
 - **CSRF**: every non-GET under an authenticated route needs `X-CSRF-Token`

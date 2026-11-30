@@ -3,6 +3,15 @@
 Versions follow [Semantic Versioning](https://semver.org/). The version lives in
 `Cargo.toml`.
 
+## 2.0.5 — 2026-11-30
+
+- Tested against LeafWiki v0.15.0: every tool passes against a real wiki.
+  v0.15.0 no longer locks an account after failed sign-ins; it slows down the
+  client instead. burrow still stops after one rejected password, so it
+  triggers neither.
+- README rewritten: a quick start, tables for install methods, settings and
+  tools, and current version examples.
+
 ## 2.0.4 — 2026-11-26
 
 - **Fix:** turning a section that still has child pages into a page failed
