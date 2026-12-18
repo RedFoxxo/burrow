@@ -3,6 +3,15 @@
 Versions follow [Semantic Versioning](https://semver.org/). The version lives in
 `Cargo.toml`.
 
+## Unreleased
+
+- **MCP 2026-07-28.** Clients of the new stateless revision work: they skip
+  the handshake, name their version in each request's `_meta`, and can ask
+  `server/discover` what the server supports. Clients of 2025-11-25 and
+  earlier keep the `initialize` handshake as before. The server no longer
+  claims `tools.listChanged`, which it never sent.
+- Tested against LeafWiki v0.15.2.
+
 ## 2.0.5 — 2026-11-30
 
 - Tested against LeafWiki v0.15.0: every tool passes against a real wiki.

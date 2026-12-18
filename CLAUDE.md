@@ -39,7 +39,7 @@ ring, `serde_json`, `regex`. No other runtime dependency. `tests/wiki/` runs
 the built executable over stdio against a real LeafWiki (`cargo test --
 --include-ignored`).
 
-## LeafWiki API facts (v0.15.0)
+## LeafWiki API facts (v0.15.2)
 
 There is no complete API description: `docs/api/swagger.json` on LeafWiki's
 `main` covers 12 read routes and was absent from the v0.14.2 tag. Routes come
@@ -57,6 +57,9 @@ from `internal/wiki/*/routes.go` at the tag; shapes from a running instance.
   login answers like a wrong password: 401 `auth_invalid_credentials`
   (`auth_account_locked` is gone). v0.14.2 locked the account for 15 minutes
   after 5 failures. Login is also rate-limited per client address.
+- **Search** (v0.15.1): `GET /api/search` answers 400 `search_missing_query`
+  for a whitespace-only `q` without tags (burrow refuses it before sending);
+  grouped and column-filter queries such as `(foo) bar` or `content:bravo` work.
 - **API keys** are experimental (`--enable-api-key-management`, as of v0.14.2):
   `Authorization: Bearer lw_…`, CSRF skipped, rights = role(user) ∩ role(key).
   burrow does not use them yet.

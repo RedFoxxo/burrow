@@ -1,4 +1,4 @@
-//! One method per LeafWiki route burrow uses (v0.14). Pages and tree nodes are typed because
+//! One method per LeafWiki route burrow uses (v0.15). Pages and tree nodes are typed because
 //! the tools reason about them; other answers stay JSON and pass through in LeafWiki's order.
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};

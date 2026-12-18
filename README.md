@@ -12,7 +12,7 @@ An MCP server for [LeafWiki](https://github.com/perber/leafwiki): your AI
 assistant reads, searches, writes and organizes wiki pages, signed in with your
 own LeafWiki account.
 
-Tested against LeafWiki **v0.15.0**. Releases are listed in
+Tested against LeafWiki **v0.15.2**. Releases are listed in
 [CHANGELOG.md](CHANGELOG.md).
 
 ## ✨ Why burrow

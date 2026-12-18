@@ -1,6 +1,6 @@
 //! Tools, grouped by tier. The name prefix is the approval contract (`read_` / `write_` /
 //! `delete_`). Tool names, parameter names and env vars are a contract with the Mamami plugin
-//! (approval rules, skills): never rename them in 1.x.
+//! (approval rules, skills): never rename them in 2.x.
 
 mod delete;
 mod read;
