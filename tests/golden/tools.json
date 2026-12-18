@@ -37,7 +37,7 @@
     },
     {
       "name": "read_page",
-      "description": "One page: Markdown content, tags, properties, authors and the version needed to change it.",
+      "description": "One page: Markdown content, tags, properties, authors and the version needed to change it. Long content is cut off with a note on how to continue; for a long page read the outline first, then one section.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -49,6 +49,26 @@
           "content": {
             "description": "false omits the content",
             "type": "boolean"
+          },
+          "outline": {
+            "description": "true: headings with #n, offset and length instead of content",
+            "type": "boolean"
+          },
+          "section": {
+            "description": "Only this section, subsections included: heading text, a path like \"Setup > Install\", or #n from the outline",
+            "type": "string",
+            "minLength": 1
+          },
+          "offset": {
+            "description": "First character to return, to read a long text in parts",
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "description": "Characters to return, default 30000",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500000
           }
         },
         "required": [
@@ -308,7 +328,7 @@
     },
     {
       "name": "read_revision",
-      "description": "Read one past revision of a page: who made it, when, and the full Markdown content at that time. Get revision ids from read_revisions; to see what changed, use read_compare_revisions.",
+      "description": "Read one past revision of a page: who made it, when, and the Markdown content at that time (long content is cut off with a note on how to continue). Get revision ids from read_revisions; to see what changed, use read_compare_revisions.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -321,6 +341,22 @@
             "type": "string",
             "minLength": 1,
             "description": "Revision id from read_revisions"
+          },
+          "section": {
+            "description": "Only this section, subsections included: heading text, a path like \"Setup > Install\", or #n from the outline",
+            "type": "string",
+            "minLength": 1
+          },
+          "offset": {
+            "description": "First character to return, to read a long text in parts",
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "description": "Characters to return, default 30000",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500000
           }
         },
         "required": [
@@ -636,6 +672,53 @@
           "version",
           "find",
           "replace"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "write_edit_section",
+      "description": "Replace, append to or prepend to one section of a page (a heading and everything under it, subsections included) without sending the rest. Replace keeps the heading line; append goes after the subsections. Headings: read_page with outline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Page id or path"
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "description": "version from your last read of the page"
+          },
+          "section": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Heading text, a path like \"Setup > Install\", or #n from the outline; ambiguous ones are refused"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "append",
+              "prepend"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown to put in; the heading line is not part of it"
+          }
+        },
+        "required": [
+          "page",
+          "version",
+          "section",
+          "mode",
+          "text"
         ]
       },
       "annotations": {

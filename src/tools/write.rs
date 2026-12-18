@@ -13,7 +13,8 @@ use super::{
     Ctx, Tool, ToolResult, failed, failure, invalid, params, parent_id, stale, success, with_page,
 };
 use crate::format::changed_out;
-use crate::schema::{Field, boolean, integer, names, record, text, texts, trimmed};
+use crate::schema::{Field, boolean, integer, names, one_of, record, text, texts, trimmed};
+use crate::sections::{self, Edit};
 use crate::wiki::{Page, PageUpdate};
 
 /// LeafWiki's own rule (internal/core/tree/slug_service.go).
@@ -317,6 +318,49 @@ pub fn tools() -> Vec<Tool> {
                     )));
                 }
                 let edited = format!("{}{replace}{}", &content[..at], &content[at + find.len()..]);
+                let saved = save(
+                    ctx,
+                    &p,
+                    Changes {
+                        content: Some(edited),
+                        ..Changes::default()
+                    },
+                )
+                .await
+                .map_err(failed(format!("Could not edit \"{}\"", p.path)))?;
+                success(changed_out(&saved))
+            }),
+        },
+        Tool {
+            name: "write_edit_section",
+            description: "Replace, append to or prepend to one section of a page (a heading and everything under it, subsections included) without sending the rest. Replace keeps the heading line; append goes after the subsections. Headings: read_page with outline.",
+            fields: vec![
+                params::page(),
+                params::version(),
+                trimmed("section").nonempty().describe(
+                    "Heading text, a path like \"Setup > Install\", or #n from the outline; ambiguous ones are refused",
+                ),
+                one_of("mode", &["replace", "append", "prepend"]),
+                text("text").describe("Markdown to put in; the heading line is not part of it"),
+            ],
+            handler: handler!(|ctx, args| {
+                let p = with_page(ctx, &args.str("page")).await?;
+                stale(&p, &args.str("version"))?;
+                let how = match args.str("mode").as_str() {
+                    "append" => Edit::Append,
+                    "prepend" => Edit::Prepend,
+                    _ => Edit::Replace,
+                };
+                let text = args.str("text");
+                if how != Edit::Replace && text.trim().is_empty() {
+                    return Err(invalid("there is no text to add"));
+                }
+                let content = p.text();
+                let headings = sections::headings(content);
+                let at = sections::find(&headings, &args.str("section")).map_err(|why| {
+                    invalid(format!("in \"{}\": {why}", p.path))
+                })?;
+                let edited = sections::edit(content, &headings[at], how, &text);
                 let saved = save(
                     ctx,
                     &p,

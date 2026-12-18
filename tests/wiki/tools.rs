@@ -153,6 +153,17 @@ fn edits(ed: &mut Burrow) {
     );
     assert_eq!(props.json()["properties"], json!({ "team": "core" }));
     assert!(str_of(&read(ed, "runbooks/deploy-guide")["content"]).contains("Revert."));
+
+    let p = read(ed, "runbooks/deploy-guide");
+    ed.must(
+        "write_edit_section",
+        json!({ "page": p["id"], "version": p["version"], "section": "Rollback", "mode": "prepend", "text": "Check the alerts first." }),
+    );
+    let content = read(ed, "runbooks/deploy-guide");
+    assert!(
+        str_of(&content["content"])
+            .ends_with("## Rollback\n\nCheck the alerts first.\n\nRevert.\n")
+    );
 }
 
 /// Paths: lookup, ensure, find by title, slug, tree.

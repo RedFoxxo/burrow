@@ -79,6 +79,10 @@ impl Transport for FakeWiki {
                     }
                     ok(p)
                 }
+                ("GET", "/api/pages/p1/revisions/r1") => ok(json!({
+                    "revision": { "id": "r1", "type": "content_update" },
+                    "content": self.content.lock().unwrap().clone().unwrap_or_default(),
+                })),
                 ("GET", "/api/pages/by-path") if request.url.ends_with("path=deploy") => ok(page()),
                 ("PUT", "/api/pages/p1") if *self.conflicts.lock().unwrap() > 0 => {
                     *self.conflicts.lock().unwrap() -= 1;
@@ -487,4 +491,279 @@ async fn read_tree_is_kept_briefly_and_dropped_by_every_change() {
     )
     .await;
     assert_eq!(tree_reads(), 3);
+}
+
+const HANDBOOK: &str =
+    "# Guide\n\nhello\n\n## Setup\n\nsteps\n\n### Install\n\nrun it\n\n## Use\n\nuse it\n";
+
+fn handbook() -> (FakeWiki, Ctx, Vec<Tool>) {
+    let wiki = FakeWiki::default();
+    *wiki.content.lock().unwrap() = Some(HANDBOOK.into());
+    let (ctx, tools) = connect(&wiki);
+    (wiki, ctx, tools)
+}
+
+#[tokio::test]
+async fn read_page_outlines_and_reads_one_section() {
+    let (_, ctx, tools) = handbook();
+    let outline = call(
+        &ctx,
+        &tools,
+        "read_page",
+        &json!({ "page": "p1", "outline": true }),
+    )
+    .await;
+    let out: Value = serde_json::from_str(&outline.text).unwrap();
+    assert_eq!(
+        out["outline"],
+        "#1 Guide (0, 69)\n  #2 Setup (16, 38)\n    #3 Install (33, 21)\n  #4 Use (54, 15)"
+    );
+    assert_eq!(
+        (out["length"].as_u64(), out["version"].as_str()),
+        (Some(69), Some("v1"))
+    );
+    assert!(out.get("content").is_none());
+
+    let setup = call(
+        &ctx,
+        &tools,
+        "read_page",
+        &json!({ "page": "p1", "section": "Guide > setup" }),
+    )
+    .await;
+    let out: Value = serde_json::from_str(&setup.text).unwrap();
+    assert_eq!(
+        out["content"],
+        "## Setup\n\nsteps\n\n### Install\n\nrun it\n\n"
+    );
+    assert_eq!(out["section"], "#2 Guide > Setup");
+    assert!(out.get("chars").is_none());
+}
+
+#[tokio::test]
+async fn read_page_cuts_long_content_and_says_how_to_continue() {
+    let wiki = FakeWiki::default();
+    *wiki.content.lock().unwrap() = Some("x".repeat(30_050));
+    let (ctx, tools) = connect(&wiki);
+    let first: Value = serde_json::from_str(
+        &call(&ctx, &tools, "read_page", &json!({ "page": "p1" }))
+            .await
+            .text,
+    )
+    .unwrap();
+    assert_eq!(first["content"].as_str().unwrap().len(), 30_000);
+    assert_eq!(first["chars"], "0-30000 of 30050");
+    assert!(first["more"].as_str().unwrap().contains("offset 30000"));
+    let rest: Value = serde_json::from_str(
+        &call(
+            &ctx,
+            &tools,
+            "read_page",
+            &json!({ "page": "p1", "offset": 30_000 }),
+        )
+        .await
+        .text,
+    )
+    .unwrap();
+    assert_eq!(rest["content"].as_str().unwrap().len(), 50);
+    assert_eq!(rest["chars"], "30000-30050 of 30050");
+    assert!(rest.get("more").is_none());
+    let small: Value = serde_json::from_str(
+        &call(
+            &ctx,
+            &tools,
+            "read_page",
+            &json!({ "page": "p1", "limit": 10, "offset": 5 }),
+        )
+        .await
+        .text,
+    )
+    .unwrap();
+    assert_eq!(small["content"], "xxxxxxxxxx");
+    assert_eq!(small["chars"], "5-15 of 30050");
+    let past = call(
+        &ctx,
+        &tools,
+        "read_page",
+        &json!({ "page": "p1", "offset": 40_000 }),
+    )
+    .await;
+    assert!(
+        past.is_error && past.text.contains("past the end"),
+        "{}",
+        past.text
+    );
+}
+
+#[tokio::test]
+async fn read_page_refuses_an_unknown_or_ambiguous_section_and_outline_with_a_range() {
+    let wiki = FakeWiki::default();
+    *wiki.content.lock().unwrap() = Some("# A\n\n## Same\n\n# B\n\n## Same\n".into());
+    let (ctx, tools) = connect(&wiki);
+    let r = call(
+        &ctx,
+        &tools,
+        "read_page",
+        &json!({ "page": "p1", "section": "same" }),
+    )
+    .await;
+    assert!(r.is_error);
+    assert!(
+        r.text.contains("matches 2 sections")
+            && r.text.contains("#2 A > Same")
+            && r.text.contains("#4 B > Same"),
+        "{}",
+        r.text
+    );
+    let r = call(
+        &ctx,
+        &tools,
+        "read_page",
+        &json!({ "page": "p1", "section": "B > Same" }),
+    )
+    .await;
+    assert!(r.text.contains("## Same"), "{}", r.text);
+    let r = call(
+        &ctx,
+        &tools,
+        "read_page",
+        &json!({ "page": "p1", "outline": true, "offset": 1 }),
+    )
+    .await;
+    assert!(
+        r.is_error && r.text.contains("cannot be combined"),
+        "{}",
+        r.text
+    );
+}
+
+#[tokio::test]
+async fn read_revision_takes_a_section_and_a_range() {
+    let (_, ctx, tools) = handbook();
+    let r = call(
+        &ctx,
+        &tools,
+        "read_revision",
+        &json!({ "page": "p1", "revision": "r1", "section": "Use" }),
+    )
+    .await;
+    let out: Value = serde_json::from_str(&r.text).unwrap();
+    assert_eq!(out["content"], "## Use\n\nuse it\n");
+    assert_eq!(out["id"], "r1");
+    let r = call(
+        &ctx,
+        &tools,
+        "read_revision",
+        &json!({ "page": "p1", "revision": "r1", "limit": 7 }),
+    )
+    .await;
+    let out: Value = serde_json::from_str(&r.text).unwrap();
+    assert_eq!(
+        (out["content"].as_str(), out["chars"].as_str()),
+        (Some("# Guide"), Some("0-7 of 69"))
+    );
+    assert!(out["more"].as_str().unwrap().contains("offset 7"));
+}
+
+#[tokio::test]
+async fn write_edit_section_changes_one_section_and_guards_the_version() {
+    let (wiki, ctx, tools) = handbook();
+    let args = |extra: Value| {
+        let mut a = json!({ "page": "p1", "version": "v1", "section": "Setup" });
+        a.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        a
+    };
+    let r = call(
+        &ctx,
+        &tools,
+        "write_edit_section",
+        &args(json!({ "mode": "replace", "text": "new steps" })),
+    )
+    .await;
+    assert!(!r.is_error, "{}", r.text);
+    let sent = wiki.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].body["content"],
+        "# Guide\n\nhello\n\n## Setup\n\nnew steps\n\n## Use\n\nuse it\n"
+    );
+    assert_eq!(sent[0].body["version"], "v1");
+
+    let r = call(
+        &ctx,
+        &tools,
+        "write_edit_section",
+        &args(json!({ "mode": "append", "text": "more" })),
+    )
+    .await;
+    assert!(!r.is_error);
+    assert_eq!(
+        wiki.sent.lock().unwrap()[1].body["content"],
+        "# Guide\n\nhello\n\n## Setup\n\nsteps\n\n### Install\n\nrun it\n\nmore\n\n## Use\n\nuse it\n"
+    );
+
+    let r = call(
+        &ctx,
+        &tools,
+        "write_edit_section",
+        &args(json!({ "mode": "prepend", "text": "first", "section": "#4" })),
+    )
+    .await;
+    assert!(!r.is_error);
+    assert!(
+        wiki.sent.lock().unwrap()[2].body["content"]
+            .as_str()
+            .unwrap()
+            .ends_with("## Use\n\nfirst\n\nuse it\n")
+    );
+
+    let stale = call(
+        &ctx,
+        &tools,
+        "write_edit_section",
+        &args(json!({ "mode": "replace", "text": "x", "version": "v0" })),
+    )
+    .await;
+    assert!(
+        stale.is_error && stale.text.contains("changed since your read"),
+        "{}",
+        stale.text
+    );
+    let none = call(
+        &ctx,
+        &tools,
+        "write_edit_section",
+        &args(json!({ "mode": "replace", "text": "x", "section": "Nope" })),
+    )
+    .await;
+    assert!(
+        none.is_error && none.text.contains("#2 Guide > Setup"),
+        "{}",
+        none.text
+    );
+    let empty = call(
+        &ctx,
+        &tools,
+        "write_edit_section",
+        &args(json!({ "mode": "append", "text": " " })),
+    )
+    .await;
+    assert!(empty.is_error);
+    assert_eq!(wiki.sent.lock().unwrap().len(), 3, "refusals send nothing");
+}
+
+#[tokio::test]
+async fn write_edit_section_refuses_an_ambiguous_heading_with_the_candidates() {
+    let wiki = FakeWiki::default();
+    *wiki.content.lock().unwrap() = Some("# A\n\n## Same\n\n# B\n\n## Same\n".into());
+    let (ctx, tools) = connect(&wiki);
+    let r = call(&ctx, &tools, "write_edit_section", &json!({ "page": "p1", "version": "v1", "section": "Same", "mode": "replace", "text": "x" })).await;
+    assert!(
+        r.is_error && r.text.contains("#2 A > Same") && r.text.contains("#4 B > Same"),
+        "{}",
+        r.text
+    );
+    assert!(wiki.sent.lock().unwrap().is_empty());
 }

@@ -394,6 +394,10 @@ impl Args {
         self.0.get(name).and_then(Value::as_i64)
     }
 
+    pub fn has(&self, name: &str) -> bool {
+        self.0.get(name).is_some_and(|v| !v.is_null())
+    }
+
     pub fn opt_bool(&self, name: &str) -> Option<bool> {
         self.0.get(name).and_then(Value::as_bool)
     }

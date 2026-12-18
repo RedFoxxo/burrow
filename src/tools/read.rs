@@ -1,11 +1,12 @@
 use serde_json::{Map, Value, json};
 
-use super::{Tool, failed, failure, params, parent_id, success, with_page};
+use super::{Tool, ToolResult, failed, failure, invalid, params, parent_id, success, with_page};
 use crate::format::{
     changed_out, compact, day, field, find_node, line_diff, page_out, plain, revision_out,
     tree_lines,
 };
-use crate::schema::{boolean, integer, names, text, trimmed};
+use crate::schema::{Args, boolean, integer, names, text, trimmed};
+use crate::sections;
 use crate::wiki::Page;
 
 /// Declares a handler: `handler!(|ctx, args| { … })` with `?` for early answers.
@@ -27,6 +28,65 @@ fn limit(name: &'static str, max: i64, description: &'static str) -> crate::sche
     integer(name, Some(1), Some(max))
         .optional()
         .describe(description)
+}
+
+/// How much content one answer holds unless `limit` says otherwise, in characters.
+const DEFAULT_CONTENT_CHARS: usize = 30_000;
+
+fn section() -> crate::schema::Field {
+    trimmed("section").nonempty().optional().describe(
+        "Only this section, subsections included: heading text, a path like \"Setup > Install\", or #n from the outline",
+    )
+}
+
+fn offset() -> crate::schema::Field {
+    integer("offset", Some(0), None)
+        .optional()
+        .describe("First character to return, to read a long text in parts")
+}
+
+fn content_limit() -> crate::schema::Field {
+    limit("limit", 500_000, "Characters to return, default 30000")
+}
+
+/// The part of `content` the arguments ask for (`section`, `offset`, `limit`), as the fields to
+/// add to the answer: `content`, and when it is not the whole text, `section`, `chars` and
+/// `more` saying how to continue.
+fn content_view(content: &str, args: &Args) -> Result<Vec<(&'static str, Value)>, ToolResult> {
+    let mut fields = Vec::new();
+    let mut text = content;
+    if let Some(reference) = args.opt_str("section") {
+        let headings = sections::headings(content);
+        let found = sections::find(&headings, &reference).map_err(invalid)?;
+        let heading = &headings[found];
+        text = &content[heading.start..heading.end];
+        fields.push((
+            "section",
+            json!(format!("#{} {}", found + 1, heading.path())),
+        ));
+    }
+    let offset = args.opt_int("offset").unwrap_or(0) as usize;
+    let limit = args
+        .opt_int("limit")
+        .map_or(DEFAULT_CONTENT_CHARS, |l| l as usize);
+    let shown = sections::window(text, offset, limit).map_err(invalid)?;
+    fields.insert(0, ("content", json!(shown.text)));
+    if shown.from > 0 || shown.to < shown.total {
+        fields.push((
+            "chars",
+            json!(format!("{}-{} of {}", shown.from, shown.to, shown.total)),
+        ));
+    }
+    if shown.to < shown.total {
+        fields.push((
+            "more",
+            json!(format!(
+                "Cut off. Continue with offset {}, or read one section (outline: true lists them).",
+                shown.to
+            )),
+        ));
+    }
+    Ok(fields)
 }
 
 /// JavaScript truthiness, for LeafWiki's flags.
@@ -147,16 +207,43 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "read_page",
-            description: "One page: Markdown content, tags, properties, authors and the version needed to change it.",
+            description: "One page: Markdown content, tags, properties, authors and the version needed to change it. Long content is cut off with a note on how to continue; for a long page read the outline first, then one section.",
             fields: vec![
                 params::page(),
                 boolean("content")
                     .optional()
                     .describe("false omits the content"),
+                boolean("outline")
+                    .optional()
+                    .describe("true: headings with #n, offset and length instead of content"),
+                section(),
+                offset(),
+                content_limit(),
             ],
             handler: handler!(|ctx, args| {
                 let p = with_page(ctx, &args.str("page")).await?;
-                success(page_out(&p, args.opt_bool("content") != Some(false)))
+                let mut out = page_out(&p, false);
+                if args.opt_bool("outline") == Some(true) {
+                    if ["section", "offset", "limit"]
+                        .iter()
+                        .any(|name| args.has(name))
+                    {
+                        return Err(invalid(
+                            "outline cannot be combined with section, offset or limit",
+                        ));
+                    }
+                    let content = p.text();
+                    out["length"] = json!(content.chars().count());
+                    out["outline"] =
+                        json!(sections::outline(content, &sections::headings(content)));
+                    return success(out);
+                }
+                if args.opt_bool("content") != Some(false) {
+                    for (key, value) in content_view(p.text(), &args)? {
+                        out[key] = value;
+                    }
+                }
+                success(out)
             }),
         },
         Tool {
@@ -512,12 +599,15 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "read_revision",
-            description: "Read one past revision of a page: who made it, when, and the full Markdown content at that time. Get revision ids from read_revisions; to see what changed, use read_compare_revisions.",
+            description: "Read one past revision of a page: who made it, when, and the Markdown content at that time (long content is cut off with a note on how to continue). Get revision ids from read_revisions; to see what changed, use read_compare_revisions.",
             fields: vec![
                 params::page(),
                 trimmed("revision")
                     .nonempty()
                     .describe("Revision id from read_revisions"),
+                section(),
+                offset(),
+                content_limit(),
             ],
             handler: handler!(|ctx, args| {
                 let p = with_page(ctx, &args.str("page")).await?;
@@ -531,8 +621,10 @@ pub fn tools() -> Vec<Tool> {
                         p.path
                     )))?;
                 let mut out = revision_out(&field(&r, "revision"));
-                if let Some(content) = r.get("content") {
-                    out["content"] = content.clone();
+                if let Some(content) = r.get("content").and_then(Value::as_str) {
+                    for (key, value) in content_view(content, &args)? {
+                        out[key] = value;
+                    }
                 }
                 success(out)
             }),

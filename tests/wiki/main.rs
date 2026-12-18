@@ -6,6 +6,7 @@
 mod behaviour;
 mod client;
 mod leafwiki;
+mod sections;
 mod session;
 mod tools;
 

@@ -5,6 +5,7 @@ mod format;
 mod http;
 mod mcp;
 mod schema;
+mod sections;
 mod tools;
 mod wiki;
 
