@@ -120,12 +120,11 @@ pub fn tools() -> Vec<Tool> {
                 let depth = args.opt_int("depth").unwrap_or(3) as usize;
                 let under = args.opt_str("under").filter(|u| !u.is_empty());
                 let mut node: &Page = &tree;
-                if let Some(under) = under {
-                    if let Some(id) = parent_id(ctx, Some(&under)).await? {
-                        node = find_node(&tree, &id).ok_or_else(|| {
-                            failure(format!("\"{under}\" is not in the tree"), None)
-                        })?;
-                    }
+                if let Some(under) = under
+                    && let Some(id) = parent_id(ctx, Some(&under)).await?
+                {
+                    node = find_node(&tree, &id)
+                        .ok_or_else(|| failure(format!("\"{under}\" is not in the tree"), None))?;
                 }
                 success(json!(tree_lines(node, depth)))
             }),

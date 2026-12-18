@@ -247,10 +247,10 @@ fn check(kind: &Kind, value: &Value, path: &str, issues: &mut Vec<String>) -> Va
                     "Too small: expected string to have >={n} characters"
                 )));
             }
-            if let Some((re, message)) = pattern {
-                if !re.is_match(s) {
-                    issues.push(at((*message).to_string()));
-                }
+            if let Some((re, message)) = pattern
+                && !re.is_match(s)
+            {
+                issues.push(at((*message).to_string()));
             }
             json!(s)
         }

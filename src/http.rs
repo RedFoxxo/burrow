@@ -515,18 +515,18 @@ impl Session {
             });
         }
         (self.log)(&format!("{request} -> {}", response.status));
-        if (300..400).contains(&response.status) {
-            if let Some(location) = response.location.as_deref().filter(|l| !l.is_empty()) {
-                let to = location.split(['?', '#']).next().unwrap_or("");
-                let mut e = err(
-                    response.status,
-                    format!(
-                        "LeafWiki redirected to {to}; burrow does not follow redirects: set LEAFWIKI_URL to the address the wiki answers on"
-                    ),
-                );
-                e.request = Some(request);
-                return Err(e);
-            }
+        if (300..400).contains(&response.status)
+            && let Some(location) = response.location.as_deref().filter(|l| !l.is_empty())
+        {
+            let to = location.split(['?', '#']).next().unwrap_or("");
+            let mut e = err(
+                response.status,
+                format!(
+                    "LeafWiki redirected to {to}; burrow does not follow redirects: set LEAFWIKI_URL to the address the wiki answers on"
+                ),
+            );
+            e.request = Some(request);
+            return Err(e);
         }
         Err(failure_of(response.status, &text, request))
     }

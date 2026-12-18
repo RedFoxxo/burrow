@@ -39,6 +39,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 /// burrow's reqwest brings no TLS provider; like `main.rs`, the harness installs ring.
 fn http() -> reqwest::Client {
+    #[allow(deprecated)] // ring: see install_tls in main.rs
     let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::new()
 }
