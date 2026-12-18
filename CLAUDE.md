@@ -34,6 +34,14 @@ purpose.
   tools-only server. Both eras are served: `initialize` for 2025-11-25 and
   earlier, per-request `_meta` versions for 2026-07-28 (results then carry
   `resultType`, `_meta` serverInfo, and `ttlMs`/`cacheScope` on lists).
+- `src/sections.rs`: Markdown headings (ATX only, not inside fenced code), which
+  heading a reference names (`#n`, text, or a `A > B` path; ambiguous ones are
+  refused with candidates), the outline, character windows for
+  `offset`/`limit`, and section edits. A section includes its subsections.
+  `read_page` and `read_revision` cut content at 30,000 characters by default.
+  `Wiki::tree()` is cached for 10 s and dropped by every non-GET (a counter
+  keeps a read that overlapped a change out of the cache); tools that change
+  things use `tree_fresh()`.
 - `src/format.rs`: answers stay short: compact JSON without empty fields, the
   tree as indented lines, search excerpts without `<b>`, revision diffs as
   unified lines.

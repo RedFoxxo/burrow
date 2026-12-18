@@ -278,8 +278,8 @@ Your client sends every listed tool to the model with each request:
 
 | Setup | Tools | Cost per request |
 |---|---|---|
-| Default | 39 | about 5,100 tokens |
-| `BURROW_READ_ONLY=true` | 20 (reads only) | about 2,200 tokens |
+| Default | 40 | about 5,600 tokens |
+| `BURROW_READ_ONLY=true` | 20 (reads only) | about 2,400 tokens |
 
 <details>
 <summary>🟢 <b>read</b> (20)</summary>
@@ -294,10 +294,11 @@ Your client sends every listed tool to the model with each request:
 </details>
 
 <details>
-<summary>🟡 <b>write</b> (17)</summary>
+<summary>🟡 <b>write</b> (18)</summary>
 
 `write_create_page`, `write_ensure_path`, `write_update_page`,
-`write_edit_text`, `write_append`, `write_tags`, `write_properties`,
+`write_edit_text`, `write_edit_section`, `write_append`, `write_tags`,
+`write_properties`,
 `write_move`, `write_sort`, `write_pin`, `write_favorite`, `write_convert`,
 `write_copy`, `write_refactor`, `write_restore_revision`,
 `write_upload_asset`, `write_rename_asset`
@@ -311,10 +312,32 @@ Your client sends every listed tool to the model with each request:
 
 </details>
 
+### 📖 Long pages
+
+`read_page` answers at most 30,000 characters of content and then says how to
+continue, so one big handbook page cannot flood the conversation:
+
+- `outline: true` lists the headings as `#n Title (offset, length)`, indented
+  by level, with the page's total length and its `version`.
+- `section` reads one section, its subsections included. Name it by heading
+  text (`Install`), a path (`Setup > Install`, case ignored) or its `#n` from the
+  outline. A heading that matches several sections is refused with the
+  candidates.
+- `offset` and `limit` (characters) read any text in parts, a page without
+  useful headings too. A cut-off answer carries `chars` (`0-30000 of 85123`)
+  and `more` (`Continue with offset 30000 …`).
+- `read_revision` takes `section`, `offset` and `limit` the same way.
+- `write_edit_section` replaces, appends to or prepends to one section by the
+  same names, with the page's `version`. `replace` keeps the heading line and
+  swaps everything under it; `append` goes after the subsections.
+
+Only `#` headings count (not underlined ones), and not inside fenced code.
+`read_tree` keeps the tree for 10 seconds; any change burrow makes drops it.
+
 ### 📏 Rules burrow enforces
 
 - 🛡️ **No lost updates.** `write_update_page`, `write_edit_text`,
-  `write_refactor` and `delete_page` need the `version` from your last read. If
+  `write_edit_section`, `write_refactor` and `delete_page` need the `version` from your last read. If
   someone changed the page since, nothing is sent and the answer says who
   changed it. The other write tools change the latest version, and only the
   part they name: tags, properties and appended text merge with what is there,

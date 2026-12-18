@@ -5,6 +5,16 @@ Versions follow [Semantic Versioning](https://semver.org/). The version lives in
 
 ## Unreleased
 
+- **Long pages.** `read_page` takes `outline` (headings as `#n Title (offset,
+  length)`), `section` (a heading, a path like `Setup > Install`, or `#n`) and
+  `offset`/`limit` (characters); it now stops at 30,000 characters of content
+  with a note on how to continue. `read_revision` takes `section`, `offset` and
+  `limit`. New tool `write_edit_section` replaces, appends to or prepends to one
+  section with the usual `version` guard; an ambiguous heading is refused with
+  the candidates. The tool list grows by about 500 tokens.
+- Faster: `read_tree` keeps the page tree for 10 seconds, until a change burrow
+  makes.
+
 - **MCP 2026-07-28.** Clients of the new stateless revision work: they skip
   the handshake, name their version in each request's `_meta`, and can ask
   `server/discover` what the server supports. Clients of 2025-11-25 and
