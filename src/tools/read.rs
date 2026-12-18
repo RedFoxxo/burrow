@@ -31,7 +31,7 @@ fn limit(name: &'static str, max: i64, description: &'static str) -> crate::sche
 }
 
 /// How much content one answer holds unless `limit` says otherwise, in characters.
-const DEFAULT_CONTENT_CHARS: usize = 30_000;
+pub(super) const DEFAULT_CONTENT_CHARS: usize = 30_000;
 
 fn section() -> crate::schema::Field {
     trimmed("section").nonempty().optional().describe(

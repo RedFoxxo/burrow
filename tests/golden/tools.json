@@ -615,6 +615,10 @@
             "description": "Full new Markdown content",
             "type": "string"
           },
+          "whole": {
+            "description": "Needed to replace content of over 30000 characters: confirms you have read the whole page",
+            "type": "boolean"
+          },
           "tags": {
             "type": "array",
             "items": {

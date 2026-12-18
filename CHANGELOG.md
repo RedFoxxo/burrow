@@ -12,6 +12,10 @@ Versions follow [Semantic Versioning](https://semver.org/). The version lives in
   `limit`. New tool `write_edit_section` replaces, appends to or prepends to one
   section with the usual `version` guard; an ambiguous heading is refused with
   the candidates. The tool list grows by about 500 tokens.
+- `write_update_page` refuses to replace the content of a page longer than
+  30,000 characters (`read_page`'s cut) unless `whole: true` says the whole page
+  was read; it points to `write_edit_section` and `write_edit_text`. New
+  optional parameter `whole`; the tool list grows by about 25 tokens.
 - Faster: `read_tree` keeps the page tree for 10 seconds, until a change burrow
   makes.
 

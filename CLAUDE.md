@@ -38,7 +38,8 @@ purpose.
   heading a reference names (`#n`, text, or a `A > B` path; ambiguous ones are
   refused with candidates), the outline, character windows for
   `offset`/`limit`, and section edits. A section includes its subsections.
-  `read_page` and `read_revision` cut content at 30,000 characters by default.
+  `read_page` and `read_revision` cut content at 30,000 characters by default;
+  `write_update_page` refuses new `content` for a longer page without `whole: true`.
   `Wiki::tree()` is cached for 10 s and dropped by every non-GET (a counter
   keeps a read that overlapped a change out of the cache); tools that change
   things use `tree_fresh()`.

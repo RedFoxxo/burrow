@@ -330,6 +330,11 @@ continue, so one big handbook page cannot flood the conversation:
 - `write_edit_section` replaces, appends to or prepends to one section by the
   same names, with the page's `version`. `replace` keeps the heading line and
   swaps everything under it; `append` goes after the subsections.
+- `write_update_page` refuses to replace `content` of a page longer than 30,000
+  characters (what `read_page` shows at once), because sending back a cut-off
+  read would delete the rest. Use `write_edit_section` or `write_edit_text`, or
+  read the whole page in parts and pass `whole: true`. Changes without
+  `content` (title, tags, properties) are not affected.
 
 Only `#` headings count (not underlined ones), and not inside fenced code.
 `read_tree` keeps the tree for 10 seconds; any change burrow makes drops it.

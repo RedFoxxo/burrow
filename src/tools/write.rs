@@ -8,7 +8,7 @@ use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use super::read::handler;
+use super::read::{DEFAULT_CONTENT_CHARS, handler};
 use super::{
     Ctx, Tool, ToolResult, failed, failure, invalid, params, parent_id, stale, success, with_page,
 };
@@ -255,6 +255,9 @@ pub fn tools() -> Vec<Tool> {
                 text("content")
                     .optional()
                     .describe("Full new Markdown content"),
+                boolean("whole").optional().describe(
+                    "Needed to replace content of over 30000 characters: confirms you have read the whole page",
+                ),
                 tags(),
                 properties(),
             ],
@@ -275,6 +278,16 @@ pub fn tools() -> Vec<Tool> {
                     && changes.properties.is_none()
                 {
                     return Err(invalid("nothing to change"));
+                }
+                // read_page cuts long pages; sending back what was seen would delete the rest.
+                if changes.content.is_some()
+                    && args.opt_bool("whole") != Some(true)
+                    && p.text().chars().count() > DEFAULT_CONTENT_CHARS
+                {
+                    return Err(invalid(format!(
+                        "\"{}\" is longer than read_page shows at once, so replacing its content could delete what you did not read; change a part with write_edit_section or write_edit_text, or read the rest with offset and pass whole: true",
+                        p.path
+                    )));
                 }
                 let saved = save(ctx, &p, changes)
                     .await

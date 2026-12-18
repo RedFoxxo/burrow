@@ -173,3 +173,62 @@ fn a_page_without_headings_is_read_by_range_and_the_tree_is_never_stale() {
     ed.must("write_create_page", json!({ "title": "Fresh" }));
     assert!(ed.must("read_tree", json!({})).text.contains("Fresh"));
 }
+
+#[test]
+#[ignore = "starts a real LeafWiki, downloaded on the first run: cargo test -- --include-ignored"]
+fn a_long_page_is_not_replaced_by_content_read_in_part_unless_confirmed() {
+    let wiki = Wiki::start(&[]);
+    let mut ed = Burrow::connect(&wiki.url, Some(&EDITOR), &[]);
+    let long = format!("# Long\n\n{}\nTAIL-MARK\n", "word ".repeat(7_000));
+    let page = ed
+        .must(
+            "write_create_page",
+            json!({ "title": "Long", "content": long }),
+        )
+        .json();
+    let read = json_of(&mut ed, json!({ "page": "long" }));
+    assert!(read.get("more").is_some());
+    let cut = str_of(&read["content"]).to_string();
+
+    let refused = ed.call(
+        "write_update_page",
+        json!({ "page": "long", "version": read["version"], "content": cut }),
+    );
+    assert!(
+        refused.is_error && refused.text.contains("write_edit_section"),
+        "{}",
+        refused.text
+    );
+    assert!(
+        str_of(&json_of(&mut ed, json!({ "page": "long", "offset": 30_000 }))["content"])
+            .contains("TAIL-MARK")
+    );
+
+    let sent = ed.must(
+        "write_update_page",
+        json!({ "page": "long", "version": page["version"], "content": cut, "whole": true }),
+    );
+    assert!(!sent.is_error);
+    let after = json_of(&mut ed, json!({ "page": "long" }));
+    assert!(
+        after.get("more").is_none(),
+        "the kept part is all that is left"
+    );
+
+    // Section edits and tag changes keep working on a long page.
+    let again = ed
+        .must(
+            "write_update_page",
+            json!({ "page": "long", "version": after["version"], "content": long, "whole": true }),
+        )
+        .json();
+    ed.must(
+        "write_edit_section",
+        json!({ "page": "long", "version": again["version"], "section": "Long", "mode": "append", "text": "end" }),
+    );
+    let current = json_of(&mut ed, json!({ "page": "long", "content": false }));
+    ed.must(
+        "write_edit_text",
+        json!({ "page": "long", "version": current["version"], "find": "TAIL-MARK", "replace": "TAIL" }),
+    );
+}

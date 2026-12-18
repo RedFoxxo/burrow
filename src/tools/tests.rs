@@ -666,6 +666,60 @@ async fn read_revision_takes_a_section_and_a_range() {
 }
 
 #[tokio::test]
+async fn write_update_page_refuses_to_replace_a_page_longer_than_read_page_shows() {
+    let wiki = FakeWiki::default();
+    *wiki.content.lock().unwrap() = Some("x".repeat(30_001));
+    let (ctx, tools) = connect(&wiki);
+    let args = |extra: Value| {
+        let mut a = json!({ "page": "p1", "version": "v1", "content": "short" });
+        a.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        a
+    };
+    let r = call(&ctx, &tools, "write_update_page", &args(json!({}))).await;
+    assert!(r.is_error);
+    assert!(r.text.contains("write_edit_section"), "{}", r.text);
+    assert!(r.text.contains("write_edit_text"), "{}", r.text);
+    assert!(r.text.contains("whole"), "{}", r.text);
+    assert!(wiki.sent.lock().unwrap().is_empty());
+
+    // whole: false is no confirmation; changes that keep the content are not held back.
+    let r = call(
+        &ctx,
+        &tools,
+        "write_update_page",
+        &args(json!({ "whole": false })),
+    )
+    .await;
+    assert!(r.is_error);
+    let r = call(
+        &ctx,
+        &tools,
+        "write_update_page",
+        &json!({ "page": "p1", "version": "v1", "title": "Renamed" }),
+    )
+    .await;
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(wiki.sent.lock().unwrap().len(), 1);
+
+    let r = call(
+        &ctx,
+        &tools,
+        "write_update_page",
+        &args(json!({ "whole": true })),
+    )
+    .await;
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(wiki.sent.lock().unwrap()[1].body["content"], "short");
+
+    // A page read_page shows whole needs no flag.
+    *wiki.content.lock().unwrap() = Some("x".repeat(30_000));
+    let r = call(&ctx, &tools, "write_update_page", &args(json!({}))).await;
+    assert!(!r.is_error, "{}", r.text);
+}
+
+#[tokio::test]
 async fn write_edit_section_changes_one_section_and_guards_the_version() {
     let (wiki, ctx, tools) = handbook();
     let args = |extra: Value| {
