@@ -120,6 +120,8 @@ pub struct Response {
     pub location: Option<String>,
     pub set_cookies: Vec<String>,
     pub csrf: Option<String>,
+    /// The `Retry-After` header of a busy wiki, as sent.
+    pub retry_after: Option<String>,
     /// The body, or why reading it failed.
     pub body: Result<String, String>,
 }
@@ -131,6 +133,7 @@ impl Default for Response {
             location: None,
             set_cookies: Vec::new(),
             csrf: None,
+            retry_after: None,
             body: Ok(String::new()),
         }
     }
@@ -142,6 +145,9 @@ pub trait Transport: Send + Sync {
 }
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// A file upload may take longer than any other call.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The real network, through reqwest.
 pub struct Http {
@@ -152,6 +158,7 @@ impl Http {
     pub fn new() -> Self {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
             .timeout(DEFAULT_TIMEOUT)
             .build()
             .expect("the HTTP client builds with static settings");
@@ -176,6 +183,7 @@ impl Transport for Http {
                 Body::Empty => builder,
                 Body::Json(text) => builder.body(text),
                 Body::File { name, bytes } => {
+                    builder = builder.timeout(UPLOAD_TIMEOUT);
                     let part = reqwest::multipart::Part::bytes(bytes)
                         .file_name(name)
                         .mime_str("application/octet-stream")
@@ -194,6 +202,7 @@ impl Transport for Http {
             let status = response.status().as_u16();
             let location = header("location");
             let csrf = header("x-csrf-token");
+            let retry_after = header("retry-after");
             let set_cookies = response
                 .headers()
                 .get_all("set-cookie")
@@ -206,6 +215,7 @@ impl Transport for Http {
                 location,
                 set_cookies,
                 csrf,
+                retry_after,
                 body,
             })
         })
@@ -230,6 +240,11 @@ fn reason_of(error: reqwest::Error) -> String {
 }
 
 const CSRF_COOKIE: &str = "leafwiki_csrf";
+/// Repeats of a GET that failed for a moment, and the wait before the first one.
+const RETRIES: u32 = 2;
+const RETRY_BASE: Duration = Duration::from_millis(400);
+/// The longest `Retry-After` honoured.
+const RETRY_AFTER_MAX_MS: u64 = 10_000;
 /// Refresh this long before the access token runs out (LeafWiki's default lifetime is 15 minutes).
 const REFRESH_MARGIN_MS: i64 = 60_000;
 
@@ -241,6 +256,11 @@ struct State {
     /// When the access token runs out (ms); 0 when not signed in.
     expires_at: i64,
     auth_disabled: bool,
+    /// The wiki lets anyone read (`publicAccess`) and burrow has no account: reads go without
+    /// cookies, and a call that needs one says so.
+    anonymous: bool,
+    /// `Retry-After` of the latest answer, in milliseconds.
+    retry_after_ms: Option<u64>,
     /// Counts successful sign-ins and refreshes, to tell a stale 401 from a lost session.
     sign_ins: u64,
     /// A sign-in failure that repeats until the configuration changes (wrong password, TOTP
@@ -278,6 +298,8 @@ pub struct Session {
     log: Logger,
     now: Clock,
     state: Mutex<State>,
+    /// Wait before the first repeat of a GET that failed for a moment; doubles for the second.
+    retry_base: Duration,
     /// One sign-in at a time: parallel tool calls wait for the same one.
     signing_in: tokio::sync::Mutex<()>,
 }
@@ -292,8 +314,15 @@ impl Session {
             log: options.log,
             now: options.now,
             state: Mutex::new(State::default()),
+            retry_base: RETRY_BASE,
             signing_in: tokio::sync::Mutex::new(()),
         }
+    }
+
+    #[cfg(test)]
+    fn retry_base(mut self, base: Duration) -> Self {
+        self.retry_base = base;
+        self
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -329,9 +358,22 @@ impl Session {
         }
         self.ensure_signed_in().await?;
         let seen = self.state().sign_ins;
-        let first = self.send(&spec).await;
+        let first = self.send_repeating(&spec).await;
         match &first {
+            Err(e) if e.status == 401 && self.state().anonymous => {
+                return Err(WikiErr {
+                    message: "This wiki lets anyone read, but this needs an account: set LEAFWIKI_USERNAME and LEAFWIKI_PASSWORD, then restart the MCP client".into(),
+                    ..e.clone()
+                });
+            }
             Err(e) if e.status == 401 && !self.state().auth_disabled => {}
+            // The CSRF token went stale: LeafWiki refused before doing anything, so a fresh
+            // token makes the same call safe to send again.
+            Err(e) if is_csrf_refusal(e) => {
+                (self.log)("CSRF token refused, fetching a new one");
+                let _ = self.send(&Spec::new(Method::Get, "/config")).await;
+                return self.send(&spec).await;
+            }
             _ => return first,
         }
         // A sign-in finished while this call was under way: its cookies were old, the session is fine.
@@ -339,13 +381,43 @@ impl Session {
             self.state().expires_at = 0;
             self.sign_in(true, seen).await?;
         }
-        self.send(&spec).await
+        self.send_repeating(&spec).await
+    }
+
+    /// A GET that failed for a moment (no answer, 429, 502, 503, 504) is repeated up to
+    /// [`RETRIES`] times, after the wiki's `Retry-After` or a jittered, doubling wait. Anything
+    /// that changes something is sent once: it may have been applied.
+    async fn send_repeating(&self, spec: &Spec) -> Res<Value> {
+        let mut result = self.send(spec).await;
+        if spec.method != Method::Get {
+            return result;
+        }
+        for attempt in 0..RETRIES {
+            match &result {
+                Err(e) if is_transient(e) => {}
+                _ => break,
+            }
+            let wait = self.state().retry_after_ms.take().map_or_else(
+                || jittered(self.retry_base * 2u32.pow(attempt)),
+                |ms| Duration::from_millis(ms.min(RETRY_AFTER_MAX_MS)),
+            );
+            (self.log)(&format!(
+                "{} {} failed for a moment, repeating in {} ms",
+                spec.method.as_str(),
+                spec.path,
+                wait.as_millis()
+            ));
+            tokio::time::sleep(wait).await;
+            result = self.send(spec).await;
+        }
+        result
     }
 
     async fn ensure_signed_in(&self) -> Res<()> {
         let (seen, refresh) = {
             let s = self.state();
             if s.auth_disabled
+                || s.anonymous
                 || (s.expires_at != 0 && (self.now)() < s.expires_at - REFRESH_MARGIN_MS)
             {
                 return Ok(());
@@ -366,7 +438,7 @@ impl Session {
             if let Some(rejected) = &s.rejected {
                 return Err(rejected.clone());
             }
-            if s.sign_ins != seen || s.auth_disabled {
+            if s.sign_ins != seen || s.auth_disabled || s.anonymous {
                 return Ok(());
             }
         }
@@ -392,6 +464,14 @@ impl Session {
         let config = self.send(&Spec::new(Method::Get, "/config")).await?;
         if config.get("authDisabled").and_then(Value::as_bool) == Some(true) {
             self.state().auth_disabled = true;
+            return Ok(());
+        }
+        if self.username.is_empty()
+            && config.get("publicAccess").and_then(Value::as_bool) == Some(true)
+        {
+            let mut s = self.state();
+            s.anonymous = true;
+            s.sign_ins += 1;
             return Ok(());
         }
         if self.username.is_empty() {
@@ -496,10 +576,10 @@ impl Session {
                 self.remember(&response);
                 match response.body.clone() {
                     Ok(text) => (response, text),
-                    Err(reason) => return Err(self.unanswered(&request, reason)),
+                    Err(reason) => return Err(self.unanswered(spec.method, &request, reason)),
                 }
             }
-            Err(reason) => return Err(self.unanswered(&request, reason)),
+            Err(reason) => return Err(self.unanswered(spec.method, &request, reason)),
         };
 
         if (200..300).contains(&response.status) {
@@ -531,11 +611,17 @@ impl Session {
         Err(failure_of(response.status, &text, request))
     }
 
-    fn unanswered(&self, request: &str, reason: String) -> WikiErr {
+    fn unanswered(&self, method: Method, request: &str, reason: String) -> WikiErr {
         (self.log)(&format!("{request} failed: {reason}"));
+        // A change may have reached the wiki before the connection broke or timed out.
+        let maybe_applied = if method == Method::Get {
+            ""
+        } else {
+            ". The change may have been applied: read the page again before repeating it"
+        };
         WikiErr {
             status: 0,
-            message: format!("LeafWiki did not answer: {reason}"),
+            message: format!("LeafWiki did not answer: {reason}{maybe_applied}"),
             code: None,
             body: reason,
             request: Some(request.to_string()),
@@ -544,6 +630,11 @@ impl Session {
 
     fn remember(&self, response: &Response) {
         let mut s = self.state();
+        s.retry_after_ms = response
+            .retry_after
+            .as_deref()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(|seconds| seconds.saturating_mul(1000));
         for line in &response.set_cookies {
             let mut parts = line.split(';');
             let pair = parts.next().unwrap_or("");
@@ -580,6 +671,27 @@ impl Session {
             s.csrf = csrf;
         }
     }
+}
+
+fn is_transient(e: &WikiErr) -> bool {
+    match e.status {
+        0 => !e.body.to_lowercase().contains("timed out"),
+        429 | 502 | 503 | 504 => true,
+        _ => false,
+    }
+}
+
+fn is_csrf_refusal(e: &WikiErr) -> bool {
+    e.status == 403 && e.body.to_lowercase().contains("csrf")
+}
+
+/// `wait` scaled by a factor between 0.5 and 1.5, so clients that failed together spread out.
+fn jittered(wait: Duration) -> Duration {
+    let noise = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos())
+        % 1000;
+    wait.mul_f64(0.5 + f64::from(noise) / 1000.0)
 }
 
 /// LeafWiki answers `{"error":"text"}`, `{"error":{"code","message"}}` or plain text.
@@ -668,6 +780,7 @@ mod tests {
             location: None,
             set_cookies: cookies.to_vec(),
             csrf: csrf.map(str::to_string),
+            retry_after: None,
             body: Ok(body.to_string()),
         }
     }
@@ -1100,6 +1213,196 @@ mod tests {
         assert_eq!(e.status, 0);
         assert!(e.message.starts_with("Not sent"));
         assert!(wiki.seen().is_empty());
+    }
+
+    type Answer = Box<dyn Fn(usize, &Request) -> Result<Response, String> + Send + Sync>;
+
+    /// Answers each request from a function of its number, and keeps what was asked.
+    struct Scripted {
+        asked: Mutex<Vec<(Method, String, String)>>,
+        answer: Answer,
+    }
+
+    impl Scripted {
+        fn new(
+            answer: impl Fn(usize, &Request) -> Result<Response, String> + Send + Sync + 'static,
+        ) -> Arc<Self> {
+            Arc::new(Scripted {
+                asked: Mutex::new(Vec::new()),
+                answer: Box::new(answer),
+            })
+        }
+
+        fn asked(&self) -> Vec<String> {
+            let asked = self.asked.lock().unwrap();
+            asked
+                .iter()
+                .map(|(m, url, _)| {
+                    format!(
+                        "{} {}",
+                        m.as_str(),
+                        url.trim_start_matches("https://wiki.test/api")
+                    )
+                })
+                .collect()
+        }
+    }
+
+    impl Transport for Arc<Scripted> {
+        fn send(&self, request: Request) -> BoxFuture<'_, Result<Response, String>> {
+            let csrf = request
+                .headers
+                .iter()
+                .find(|(k, _)| *k == "x-csrf-token")
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            let n = {
+                let mut asked = self.asked.lock().unwrap();
+                asked.push((request.method, request.url.clone(), csrf));
+                asked.len() - 1
+            };
+            let answer = (self.answer)(n, &request);
+            Box::pin(async move { answer })
+        }
+    }
+
+    fn json_reply(status: u16, body: Value) -> Response {
+        Response {
+            status,
+            body: Ok(body.to_string()),
+            ..Response::default()
+        }
+    }
+
+    fn open_wiki_session(wiki: &Arc<Scripted>) -> Session {
+        session_over(wiki.clone(), "").retry_base(Duration::ZERO)
+    }
+
+    #[tokio::test]
+    async fn repeats_a_get_that_failed_for_a_moment_but_never_a_change() {
+        // /config, then a 503 with Retry-After, a dropped connection, and finally the page.
+        let wiki = Scripted::new(|n, _| match n {
+            0 => Ok(json_reply(200, serde_json::json!({ "authDisabled": true }))),
+            1 => Ok(Response {
+                retry_after: Some("0".into()),
+                ..json_reply(503, serde_json::json!({ "error": "busy" }))
+            }),
+            2 => Err("error sending request (connection reset)".into()),
+            _ => Ok(json_reply(200, serde_json::json!({ "ok": true }))),
+        });
+        let s = open_wiki_session(&wiki);
+        assert!(s.request(get("/tree")).await.is_ok());
+        assert_eq!(
+            wiki.asked(),
+            ["GET /config", "GET /tree", "GET /tree", "GET /tree"]
+        );
+
+        // A change that got no answer may have been applied: sent once, with a warning.
+        let wiki = Scripted::new(|n, _| match n {
+            0 => Ok(json_reply(200, serde_json::json!({ "authDisabled": true }))),
+            _ => Err("error sending request (operation timed out)".into()),
+        });
+        let e = open_wiki_session(&wiki)
+            .request(Spec::new(Method::Put, "/pages/p1").json(serde_json::json!({})))
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("may have been applied"), "{}", e.message);
+        assert_eq!(wiki.asked(), ["GET /config", "PUT /pages/p1"]);
+
+        // A timed out GET is not repeated either: that would take minutes.
+        let wiki = Scripted::new(|n, _| match n {
+            0 => Ok(json_reply(200, serde_json::json!({ "authDisabled": true }))),
+            _ => Err("operation timed out".into()),
+        });
+        assert!(
+            open_wiki_session(&wiki)
+                .request(get("/tree"))
+                .await
+                .is_err()
+        );
+        assert_eq!(wiki.asked(), ["GET /config", "GET /tree"]);
+
+        // Two repeats at most.
+        let wiki = Scripted::new(|n, _| match n {
+            0 => Ok(json_reply(200, serde_json::json!({ "authDisabled": true }))),
+            _ => Ok(json_reply(503, serde_json::json!({ "error": "busy" }))),
+        });
+        let e = open_wiki_session(&wiki)
+            .request(get("/tree"))
+            .await
+            .unwrap_err();
+        assert_eq!(e.status, 503);
+        assert_eq!(wiki.asked().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_refused_csrf_token_is_renewed_and_the_change_sent_again() {
+        let wiki = Scripted::new(|n, request| match n {
+            0 => Ok(Response {
+                csrf: Some("old".into()),
+                ..json_reply(200, serde_json::json!({ "authDisabled": true }))
+            }),
+            1 => Ok(json_reply(200, serde_json::json!({ "ok": true }))),
+            2 => Ok(json_reply(
+                403,
+                serde_json::json!({ "error": "Invalid CSRF token" }),
+            )),
+            3 => Ok(Response {
+                csrf: Some("new".into()),
+                ..json_reply(200, serde_json::json!({ "authDisabled": true }))
+            }),
+            _ => {
+                assert!(
+                    request
+                        .headers
+                        .contains(&("x-csrf-token", "new".to_string()))
+                );
+                Ok(json_reply(200, serde_json::json!({ "ok": true })))
+            }
+        });
+        let s = open_wiki_session(&wiki);
+        s.request(get("/tree")).await.unwrap();
+        s.request(Spec::new(Method::Put, "/pages/p1").json(serde_json::json!({})))
+            .await
+            .unwrap();
+        assert_eq!(
+            wiki.asked(),
+            [
+                "GET /config",
+                "GET /tree",
+                "PUT /pages/p1",
+                "GET /config",
+                "PUT /pages/p1"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_wiki_with_public_access_is_read_without_an_account() {
+        let wiki = Scripted::new(|n, request| match (n, request.method) {
+            (0, _) => Ok(json_reply(
+                200,
+                serde_json::json!({ "authDisabled": false, "publicAccess": true }),
+            )),
+            (_, Method::Get) => Ok(json_reply(200, serde_json::json!({ "ok": true }))),
+            _ => Ok(json_reply(
+                401,
+                serde_json::json!({ "error": "Missing or invalid access token" }),
+            )),
+        });
+        let s = open_wiki_session(&wiki);
+        assert!(s.request(get("/tree")).await.is_ok());
+        let e = s
+            .request(Spec::new(Method::Put, "/pages/p1").json(serde_json::json!({})))
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("LEAFWIKI_USERNAME"), "{}", e.message);
+        // The refusal is for that call only: reads go on, and nobody tried to sign in.
+        assert!(s.request(get("/tree")).await.is_ok());
+        assert_eq!(
+            wiki.asked(),
+            ["GET /config", "GET /tree", "PUT /pages/p1", "GET /tree"]
+        );
     }
 
     #[test]
