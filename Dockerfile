@@ -6,7 +6,8 @@
 #   docker run -i --rm -e LEAFWIKI_URL=https://wiki.example.com \
 #     -e LEAFWIKI_USERNAME -e LEAFWIKI_PASSWORD burrow
 FROM rust:1-alpine AS build
-RUN apk add --no-cache musl-dev
+# aws-lc builds C and assembly: a C compiler (build-base) and musl-dev.
+RUN apk add --no-cache musl-dev build-base
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src

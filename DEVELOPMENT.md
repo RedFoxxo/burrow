@@ -83,7 +83,10 @@ conditions.
 The asset names (`burrow-linux-x64`, `burrow-linux-arm64`, `burrow-macos-x64`,
 `burrow-macos-arm64`, `burrow-windows-x64.exe`) are a contract with
 `install.sh` and `install.ps1`: never rename them. Linux builds are static
-(musl), so one file runs on every distribution.
+(musl), so one file runs on every distribution. TLS is aws-lc-rs, which compiles C: the
+musl jobs install `musl-tools` and build with `CC_<target>=musl-gcc` (clang with the host's
+glibc headers fails to link), and the Dockerfile's build stage needs `build-base`.
+A local `cargo build --target x86_64-unknown-linux-musl` needs `musl-gcc` too.
 
 ## Directories (Glama)
 

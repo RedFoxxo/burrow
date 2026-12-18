@@ -5,6 +5,8 @@ Versions follow [Semantic Versioning](https://semver.org/). The version lives in
 
 ## Unreleased
 
+- **TLS.** TLS prefers post-quantum key exchange (X25519MLKEM768) with aws-lc-rs instead of ring.
+  The Linux x64 binary grows from 5,090,800 to 7,239,960 bytes.
 - **Internal.** The MCP layer moved to the shared `mcp-den` crate; no change for clients.
 - **Long pages.** `read_page` takes `outline` (headings as `#n Title (offset,
   length)`), `section` (a heading, a path like `Setup > Install`, or `#n`) and

@@ -51,7 +51,7 @@ purpose.
 ## Stack
 
 Rust (edition 2024, stable): `tokio` (one thread), `mcp-den` (the MCP layer), `reqwest` with rustls and
-ring, `serde_json`, `regex`. No other runtime dependency. `tests/wiki/` runs
+aws-lc-rs (post-quantum key exchange, X25519MLKEM768 first), `serde_json`, `regex`. No other runtime dependency. `tests/wiki/` runs
 the built executable over stdio against a real LeafWiki (`cargo test --
 --include-ignored`).
 

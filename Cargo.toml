@@ -24,10 +24,10 @@ base64 = "0.23"
 mcp-den = "0.1"
 percent-encoding = "2.3"
 regex = "1.13"
-# ring instead of reqwest's default aws-lc-rs: it builds for every release target with
-# nothing but a C compiler (no cmake or NASM), including static musl Linux builds.
+# aws-lc-rs for X25519MLKEM768 (post-quantum) key exchange, which rustls prefers with
+# prefer-post-quantum. Static musl builds need musl-gcc (see release.yml and the Dockerfile).
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "multipart", "system-proxy"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 # preserve_order: answers keep LeafWiki's and burrow's key order, as JSON.stringify does.
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -36,7 +36,7 @@ url = "2.5"
 
 [dev-dependencies]
 # sha256 of the downloaded LeafWiki in tests/wiki/; already in the build through rustls.
-ring = "0.17"
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 
 [profile.release]
 lto = true

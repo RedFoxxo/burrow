@@ -37,10 +37,9 @@ fn block_on<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-/// burrow's reqwest brings no TLS provider; like `main.rs`, the harness installs ring.
+/// burrow's reqwest brings no TLS provider; like `main.rs`, the harness installs aws-lc-rs.
 fn http() -> reqwest::Client {
-    #[allow(deprecated)] // ring: see install_tls in main.rs
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     reqwest::Client::new()
 }
 
@@ -101,7 +100,7 @@ fn binary() -> PathBuf {
         .next()
         .unwrap_or_default()
         .to_string();
-    let actual: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
+    let actual: String = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &bytes)
         .as_ref()
         .iter()
         .map(|b| format!("{b:02x}"))
