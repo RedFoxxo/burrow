@@ -1,6 +1,10 @@
 //! One method per LeafWiki route burrow uses (v0.15). Pages and tree nodes are typed because
 //! the tools reason about them; other answers stay JSON and pass through in LeafWiki's order.
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
@@ -98,8 +102,14 @@ pub struct PageUpdate {
     pub properties: Map<String, Value>,
 }
 
+/// How long `read_tree` may reuse a tree it fetched, unless a change of ours came in between.
+const TREE_TTL: Duration = Duration::from_secs(10);
+
 pub struct Wiki {
     pub session: Session,
+    /// Bumped by every change sent; a tree fetched across a bump is not kept.
+    changes: AtomicU64,
+    tree: Mutex<Option<(Instant, Page)>>,
 }
 
 fn typed<T: for<'de> Deserialize<'de>>(r: Res<Value>) -> Res<T> {
@@ -114,8 +124,24 @@ fn typed<T: for<'de> Deserialize<'de>>(r: Res<Value>) -> Res<T> {
 }
 
 impl Wiki {
+    pub fn new(session: Session) -> Self {
+        Wiki {
+            session,
+            changes: AtomicU64::new(0),
+            tree: Mutex::new(None),
+        }
+    }
+
     async fn get(&self, spec: Spec) -> Res<Value> {
-        self.session.request(spec).await
+        if matches!(spec.method, Method::Get) {
+            return self.session.request(spec).await;
+        }
+        // Before and after: a tree read that overlaps the change must not be kept either.
+        self.changes.fetch_add(1, Ordering::SeqCst);
+        let answer = self.session.request(spec).await;
+        self.changes.fetch_add(1, Ordering::SeqCst);
+        *self.tree.lock().unwrap() = None;
+        answer
     }
 
     pub async fn config(&self) -> Res<Value> {
@@ -124,7 +150,22 @@ impl Wiki {
     pub async fn me(&self) -> Res<Value> {
         self.get(Spec::new(Method::Get, "/auth/me")).await
     }
+    /// The page tree, as fetched at most `TREE_TTL` ago and before any change of ours.
     pub async fn tree(&self) -> Res<Page> {
+        if let Some((at, tree)) = &*self.tree.lock().unwrap()
+            && at.elapsed() < TREE_TTL
+        {
+            return Ok(tree.clone());
+        }
+        let seen = self.changes.load(Ordering::SeqCst);
+        let tree = self.tree_fresh().await?;
+        if self.changes.load(Ordering::SeqCst) == seen {
+            *self.tree.lock().unwrap() = Some((Instant::now(), tree.clone()));
+        }
+        Ok(tree)
+    }
+    /// The page tree as it is now, for tools that change things from it.
+    pub async fn tree_fresh(&self) -> Res<Page> {
         typed(self.get(Spec::new(Method::Get, "/tree")).await)
     }
     pub async fn page(&self, id: &str) -> Res<Page> {

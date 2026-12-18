@@ -447,3 +447,44 @@ async fn a_slug_is_looked_up_by_path_first_and_an_id_with_capitals_by_id_first()
         ["/api/pages/Ab-1xYz_9", "/api/pages/by-path"]
     );
 }
+
+#[tokio::test]
+async fn read_tree_is_kept_briefly_and_dropped_by_every_change() {
+    let wiki = FakeWiki::default();
+    let (ctx, tools) = connect(&wiki);
+    let tree_reads = || {
+        wiki.gets
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| *p == "/api/tree")
+            .count()
+    };
+    let first = call(&ctx, &tools, "read_tree", &json!({})).await;
+    let second = call(&ctx, &tools, "read_tree", &json!({ "depth": 1 })).await;
+    assert_eq!(
+        (first.is_error, second.is_error, tree_reads()),
+        (false, false, 1)
+    );
+    let edit = call(
+        &ctx,
+        &tools,
+        "write_tags",
+        &json!({ "page": "p1", "add": ["a"] }),
+    )
+    .await;
+    assert!(!edit.is_error, "{}", edit.text);
+    call(&ctx, &tools, "read_tree", &json!({})).await;
+    assert_eq!(tree_reads(), 2);
+    // Tools that change things from the tree never trust the kept one.
+    call(&ctx, &tools, "read_tree", &json!({})).await;
+    assert_eq!(tree_reads(), 2);
+    call(
+        &ctx,
+        &tools,
+        "write_sort",
+        &json!({ "parent": "/", "order": ["p1"] }),
+    )
+    .await;
+    assert_eq!(tree_reads(), 3);
+}

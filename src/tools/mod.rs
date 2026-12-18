@@ -30,7 +30,7 @@ pub fn context(config: Config, transport: Box<dyn Transport>, log: Logger, now: 
     });
     Ctx {
         config,
-        wiki: Wiki { session },
+        wiki: Wiki::new(session),
     }
 }
 

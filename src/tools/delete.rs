@@ -45,7 +45,7 @@ pub fn tools() -> Vec<Tool> {
                 let recursive = args.opt_bool("recursive") == Some(true);
                 // The version covers this page only: name what goes with it, so the answer
                 // tells the user what was deleted below it.
-                let below = match ctx.wiki.tree().await {
+                let below = match ctx.wiki.tree_fresh().await {
                     Ok(tree) if recursive => find_node(&tree, &p.id)
                         .map(descendant_paths)
                         .unwrap_or_default(),

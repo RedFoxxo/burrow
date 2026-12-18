@@ -482,7 +482,7 @@ pub fn tools() -> Vec<Tool> {
                 let parent = args.str("parent");
                 let target = parent_id(ctx, Some(&parent)).await?;
                 // One tree read names most children; only the ones it lacks are looked up.
-                let tree = ctx.wiki.tree().await.ok();
+                let tree = ctx.wiki.tree_fresh().await.ok();
                 let mut ids = Vec::new();
                 for reference in args.opt_strs("order").unwrap_or_default() {
                     let known = tree.as_ref().and_then(|t| by_reference(t, &reference));
