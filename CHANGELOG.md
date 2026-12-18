@@ -3,7 +3,7 @@
 Versions follow [Semantic Versioning](https://semver.org/). The version lives in
 `Cargo.toml`.
 
-## Unreleased
+## 2.1.0 — 2026-12-18
 
 - **TLS.** TLS prefers post-quantum key exchange (X25519MLKEM768) with aws-lc-rs instead of ring.
   The Linux x64 binary grows from 5,090,800 to 7,239,960 bytes.
