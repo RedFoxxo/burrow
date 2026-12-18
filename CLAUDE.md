@@ -29,11 +29,12 @@ purpose.
   reads and the argument validation. The schema has no `$schema`, `execution`,
   default-valued hints or other noise: every byte there is model tokens on
   every request. `tests/golden/` pins the whole `tools/list`.
-- `src/mcp.rs`: MCP over stdio, by hand: `initialize`, `server/discover`,
-  `ping`, `tools/list`, `tools/call` (concurrent). Nothing else is needed for a
-  tools-only server. Both eras are served: `initialize` for 2025-11-25 and
-  earlier, per-request `_meta` versions for 2026-07-28 (results then carry
-  `resultType`, `_meta` serverInfo, and `ttlMs`/`cacheScope` on lists).
+- `src/mcp.rs`: the wiring to the shared `mcp-den` crate (library `den`), which speaks
+  MCP over stdio: both eras (`initialize`, and per-request `_meta` versions with
+  `server/discover`), concurrent `tools/call`, cancellation, panic safety, `ping`. burrow
+  implements `den::Handler` over `tools::call`, builds `den::Server` with its name, version,
+  tool list and instructions, and keeps the default `OnClose::Finish`. Tool failures stay
+  `isError` results, as before.
 - `src/sections.rs`: Markdown headings (ATX only, not inside fenced code), which
   heading a reference names (`#n`, text, or a `A > B` path; ambiguous ones are
   refused with candidates), the outline, character windows for
@@ -49,7 +50,7 @@ purpose.
 
 ## Stack
 
-Rust (edition 2024, stable): `tokio` (one thread), `reqwest` with rustls and
+Rust (edition 2024, stable): `tokio` (one thread), `mcp-den` (the MCP layer), `reqwest` with rustls and
 ring, `serde_json`, `regex`. No other runtime dependency. `tests/wiki/` runs
 the built executable over stdio against a real LeafWiki (`cargo test --
 --include-ignored`).

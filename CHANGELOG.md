@@ -5,6 +5,7 @@ Versions follow [Semantic Versioning](https://semver.org/). The version lives in
 
 ## Unreleased
 
+- **Internal.** The MCP layer moved to the shared `mcp-den` crate; no change for clients.
 - **Long pages.** `read_page` takes `outline` (headings as `#n Title (offset,
   length)`), `section` (a heading, a path like `Setup > Install`, or `#n`) and
   `offset`/`limit` (characters); it now stops at 30,000 characters of content

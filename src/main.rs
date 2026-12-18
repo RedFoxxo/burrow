@@ -60,14 +60,9 @@ async fn main() {
         config.base_url,
         if config.read_only { ", read-only" } else { "" }
     );
-    let tools = Arc::new(tools::tools_for(config.read_only));
+    let tools = tools::tools_for(config.read_only);
     // Signs in on the first tool call, so a wiki that is briefly down does not stop the client.
-    let ctx = Arc::new(tools::context(
-        config,
-        Box::new(Http::new()),
-        log,
-        system_clock(),
-    ));
+    let ctx = tools::context(config, Box::new(Http::new()), log, system_clock());
     eprintln!("{ready}");
     mcp::serve(ctx, tools).await;
 }
