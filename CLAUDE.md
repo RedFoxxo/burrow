@@ -23,8 +23,11 @@ purpose.
   reads and the argument validation. The schema has no `$schema`, `execution`,
   default-valued hints or other noise: every byte there is model tokens on
   every request. `tests/golden/` pins the whole `tools/list`.
-- `src/mcp.rs`: MCP over stdio, by hand: `initialize`, `ping`, `tools/list`,
-  `tools/call` (concurrent). Nothing else is needed for a tools-only server.
+- `src/mcp.rs`: MCP over stdio, by hand: `initialize`, `server/discover`,
+  `ping`, `tools/list`, `tools/call` (concurrent). Nothing else is needed for a
+  tools-only server. Both eras are served: `initialize` for 2025-11-25 and
+  earlier, per-request `_meta` versions for 2026-07-28 (results then carry
+  `resultType`, `_meta` serverInfo, and `ttlMs`/`cacheScope` on lists).
 - `src/format.rs`: answers stay short: compact JSON without empty fields, the
   tree as indented lines, search excerpts without `<b>`, revision diffs as
   unified lines.
