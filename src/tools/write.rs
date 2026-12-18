@@ -2,11 +2,16 @@ use base64::Engine;
 use base64::alphabet::STANDARD;
 use base64::engine::general_purpose::GeneralPurpose;
 use base64::engine::{DecodePaddingMode, GeneralPurposeConfig};
+use std::sync::OnceLock;
+
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use super::read::handler;
-use super::{Ctx, Tool, ToolResult, failed, invalid, params, parent_id, stale, success, with_page};
+use super::{
+    Ctx, Tool, ToolResult, failed, failure, invalid, params, parent_id, stale, success, with_page,
+};
 use crate::format::changed_out;
 use crate::schema::{Field, boolean, integer, names, record, text, texts, trimmed};
 use crate::wiki::{Page, PageUpdate};
@@ -60,6 +65,35 @@ async fn save(ctx: &Ctx, page: &Page, changes: Changes) -> crate::http::Res<Page
     ctx.wiki.update(&page.id, update).await
 }
 
+/// How often a merge write reads the page and tries again after a concurrent edit.
+const MERGE_ATTEMPTS: usize = 3;
+
+/// Reads the page, builds the changes from what it holds now and saves them. A tool that takes no
+/// version merges into whatever is current: when someone edits the page between the read and the
+/// save (`page_version_conflict`), it reads again and merges again instead of failing.
+async fn merge_save(
+    ctx: &Ctx,
+    reference: &str,
+    merge: impl Fn(&Page) -> Result<Changes, ToolResult>,
+    summary: impl Fn(&str) -> String,
+) -> Result<Page, ToolResult> {
+    let mut attempt = 1;
+    loop {
+        let page = with_page(ctx, reference).await?;
+        let changes = merge(&page)?;
+        match save(ctx, &page, changes).await {
+            Ok(saved) => return Ok(saved),
+            Err(e)
+                if e.code.as_deref() == Some("page_version_conflict")
+                    && attempt < MERGE_ATTEMPTS =>
+            {
+                attempt += 1;
+            }
+            Err(e) => return Err(failure(summary(&page.path), Some(&e))),
+        }
+    }
+}
+
 async fn suggest_slug(ctx: &Ctx, title: &str, parent: Option<&str>) -> Result<String, ToolResult> {
     let r = ctx
         .wiki
@@ -70,6 +104,50 @@ async fn suggest_slug(ctx: &Ctx, title: &str, parent: Option<&str>) -> Result<St
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string())
+}
+
+fn regex(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
+    cell.get_or_init(|| Regex::new(pattern).expect("valid regex"))
+}
+
+/// The id of the tree node a reference (id or path) names.
+fn by_reference(node: &Page, reference: &str) -> Option<String> {
+    let path = crate::wiki::normalize_path(reference);
+    if node.id != "root" && (node.id == reference.trim() || (!path.is_empty() && node.path == path))
+    {
+        return Some(node.id.clone());
+    }
+    node.children
+        .iter()
+        .find_map(|c| by_reference(c, reference))
+}
+
+/// Files above this size are checked against the wiki's upload limit before they are sent.
+const LIMIT_CHECK_FROM_BYTES: usize = 1 << 20;
+
+/// What a link target must not contain raw: spaces and the characters that end or open it.
+const LINK_TARGET: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'(')
+    .add(b')')
+    .add(b'[')
+    .add(b']')
+    .add(b'<')
+    .add(b'>')
+    .add(b'"')
+    .add(b'\\');
+
+/// `[name](file)` or `![name](file)`, with the name's brackets escaped and the path encoded.
+fn markdown_link(name: &str, file: &str, image: bool) -> String {
+    let mut label = String::new();
+    for c in name.chars() {
+        if matches!(c, '[' | ']' | '\\') {
+            label.push('\\');
+        }
+        label.push(c);
+    }
+    let target = utf8_percent_encode(file, LINK_TARGET);
+    format!("{}[{label}]({target})", if image { "!" } else { "" })
 }
 
 /// Node's base64 decoder: both alphabets, padding optional, a dangling last character ignored.
@@ -217,8 +295,13 @@ pub fn tools() -> Vec<Tool> {
             handler: handler!(|ctx, args| {
                 let p = with_page(ctx, &args.str("page")).await?;
                 stale(&p, &args.str("version"))?;
-                let (find, replace) = (args.str("find"), args.str("replace"));
+                let (mut find, mut replace) = (args.str("find"), args.str("replace"));
                 let content = p.text();
+                // The model sends \n; a page saved with Windows line endings holds \r\n.
+                if !content.contains(&find) && content.contains("\r\n") {
+                    let windows = |t: &str| t.replace("\r\n", "\n").replace('\n', "\r\n");
+                    (find, replace) = (windows(&find), windows(&replace));
+                }
                 let Some(at) = content.find(&find) else {
                     return Err(invalid(format!(
                         "the text to replace is not in \"{}\"; read the page again and copy it exactly",
@@ -255,26 +338,27 @@ pub fn tools() -> Vec<Tool> {
                 text("text").nonempty().describe("Markdown to add"),
             ],
             handler: handler!(|ctx, args| {
-                let p = with_page(ctx, &args.str("page")).await?;
-                let content = p.text();
-                let sep = if content.is_empty() || content.ends_with("\n\n") {
-                    ""
-                } else if content.ends_with('\n') {
-                    "\n"
-                } else {
-                    "\n\n"
-                };
-                let appended = format!("{content}{sep}{}", args.str("text"));
-                let saved = save(
+                let added = args.str("text");
+                let saved = merge_save(
                     ctx,
-                    &p,
-                    Changes {
-                        content: Some(appended),
-                        ..Changes::default()
+                    &args.str("page"),
+                    |p| {
+                        let content = p.text();
+                        let sep = if content.is_empty() || content.ends_with("\n\n") {
+                            ""
+                        } else if content.ends_with('\n') {
+                            "\n"
+                        } else {
+                            "\n\n"
+                        };
+                        Ok(Changes {
+                            content: Some(format!("{content}{sep}{added}")),
+                            ..Changes::default()
+                        })
                     },
+                    |path| format!("Could not append to \"{path}\""),
                 )
-                .await
-                .map_err(failed(format!("Could not append to \"{}\"", p.path)))?;
+                .await?;
                 success(changed_out(&saved))
             }),
         },
@@ -287,7 +371,6 @@ pub fn tools() -> Vec<Tool> {
                 names("remove").optional().describe("Tags to remove"),
             ],
             handler: handler!(|ctx, args| {
-                let p = with_page(ctx, &args.str("page")).await?;
                 let (add, remove) = (
                     args.opt_strs("add").unwrap_or_default(),
                     args.opt_strs("remove").unwrap_or_default(),
@@ -295,25 +378,24 @@ pub fn tools() -> Vec<Tool> {
                 if add.is_empty() && remove.is_empty() {
                     return Err(invalid("give tags to add or remove"));
                 }
-                let mut next: Vec<String> = Vec::new();
-                for tag in p.tags.iter().flatten().chain(&add) {
-                    if !next.contains(tag) && !remove.contains(tag) {
-                        next.push(tag.clone());
-                    }
-                }
-                let saved = save(
+                let saved = merge_save(
                     ctx,
-                    &p,
-                    Changes {
-                        tags: Some(next),
-                        ..Changes::default()
+                    &args.str("page"),
+                    |p| {
+                        let mut next: Vec<String> = Vec::new();
+                        for tag in p.tags.iter().flatten().chain(&add) {
+                            if !next.contains(tag) && !remove.contains(tag) {
+                                next.push(tag.clone());
+                            }
+                        }
+                        Ok(Changes {
+                            tags: Some(next),
+                            ..Changes::default()
+                        })
                     },
+                    |path| format!("Could not change the tags of \"{path}\""),
                 )
-                .await
-                .map_err(failed(format!(
-                    "Could not change the tags of \"{}\"",
-                    p.path
-                )))?;
+                .await?;
                 let mut out = changed_out(&saved);
                 out["tags"] = json!(saved.tags);
                 success(out)
@@ -328,7 +410,6 @@ pub fn tools() -> Vec<Tool> {
                 texts("remove").optional().describe("Keys to remove"),
             ],
             handler: handler!(|ctx, args| {
-                let p = with_page(ctx, &args.str("page")).await?;
                 let (set, remove) = (
                     args.opt_map("set").unwrap_or_default(),
                     args.opt_strs("remove").unwrap_or_default(),
@@ -336,22 +417,21 @@ pub fn tools() -> Vec<Tool> {
                 if set.is_empty() && remove.is_empty() {
                     return Err(invalid("give properties to set or remove"));
                 }
-                let mut next = p.properties.clone().unwrap_or_default();
-                next.extend(set);
-                next.retain(|k, _| !remove.contains(k));
-                let saved = save(
+                let saved = merge_save(
                     ctx,
-                    &p,
-                    Changes {
-                        properties: Some(next),
-                        ..Changes::default()
+                    &args.str("page"),
+                    |p| {
+                        let mut next = p.properties.clone().unwrap_or_default();
+                        next.extend(set.clone());
+                        next.retain(|k, _| !remove.contains(k));
+                        Ok(Changes {
+                            properties: Some(next),
+                            ..Changes::default()
+                        })
                     },
+                    |path| format!("Could not change the properties of \"{path}\""),
                 )
-                .await
-                .map_err(failed(format!(
-                    "Could not change the properties of \"{}\"",
-                    p.path
-                )))?;
+                .await?;
                 let mut out = changed_out(&saved);
                 out["properties"] = json!(saved.properties);
                 success(out)
@@ -401,8 +481,15 @@ pub fn tools() -> Vec<Tool> {
             handler: handler!(|ctx, args| {
                 let parent = args.str("parent");
                 let target = parent_id(ctx, Some(&parent)).await?;
+                // One tree read names most children; only the ones it lacks are looked up.
+                let tree = ctx.wiki.tree().await.ok();
                 let mut ids = Vec::new();
                 for reference in args.opt_strs("order").unwrap_or_default() {
+                    let known = tree.as_ref().and_then(|t| by_reference(t, &reference));
+                    if let Some(id) = known {
+                        ids.push(id);
+                        continue;
+                    }
                     let child = ctx
                         .wiki
                         .resolve(&reference)
@@ -560,15 +647,19 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "write_restore_revision",
-            description: "Bring a page back to a past revision (the current state stays in the history).",
+            description: "Bring a page back to a past revision (the current state stays in the history; the answer names its version as previousVersion).",
             fields: vec![
                 params::page(),
+                params::version().optional(),
                 trimmed("revision")
                     .nonempty()
                     .describe("Revision id from read_revisions"),
             ],
             handler: handler!(|ctx, args| {
                 let p = with_page(ctx, &args.str("page")).await?;
+                if let Some(version) = args.opt_str("version") {
+                    stale(&p, &version)?;
+                }
                 let revision = args.str("revision");
                 let r = ctx
                     .wiki
@@ -578,7 +669,9 @@ pub fn tools() -> Vec<Tool> {
                         "Could not restore revision {revision} of \"{}\"",
                         p.path
                     )))?;
-                success(changed_out(&r))
+                let mut out = changed_out(&r);
+                out["previousVersion"] = json!(p.version);
+                success(out)
             }),
         },
         Tool {
@@ -598,23 +691,42 @@ pub fn tools() -> Vec<Tool> {
                 let p = with_page(ctx, &args.str("page")).await?;
                 let filename = args.str("filename");
                 // Check first so a wrong file is never stored.
-                let data_url = Regex::new(r"^data:[^,]*;base64,").expect("valid regex");
-                let spaces = Regex::new(r"\s+").expect("valid regex");
+                static DATA_URL: OnceLock<Regex> = OnceLock::new();
+                static SHAPE: OnceLock<Regex> = OnceLock::new();
                 let raw = args.str("base64");
-                let data = spaces
-                    .replace_all(&data_url.replace(&raw, ""), "")
-                    .into_owned();
-                let shape = Regex::new(r"^[A-Za-z0-9+/_-]+={0,2}$").expect("valid regex");
-                let bytes = if shape.is_match(&data) {
-                    decode_base64(&data)
-                } else {
-                    None
+                let encoded = match regex(&DATA_URL, r"^data:[^,]*;base64,").find(&raw) {
+                    Some(prefix) => &raw[prefix.end()..],
+                    None => &raw,
                 };
-                let Some(bytes) = bytes else {
+                let data: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
+                drop(raw);
+                if !regex(&SHAPE, r"^[A-Za-z0-9+/_-]+={0,2}$").is_match(&data) {
+                    return Err(invalid(
+                        "base64 is not base64 data: send only the encoded bytes",
+                    ));
+                }
+                // Reading the wiki's limit costs a request: only for files that could exceed it.
+                let size = data.len() / 4 * 3;
+                if size > LIMIT_CHECK_FROM_BYTES
+                    && let Ok(config) = ctx.wiki.config().await
+                    && let Some(max) = config
+                        .get("maxAssetUploadSizeBytes")
+                        .and_then(Value::as_f64)
+                        .filter(|max| *max > 0.0)
+                    && size as f64 > max
+                {
+                    return Err(invalid(format!(
+                        "the file is about {} MB; this wiki accepts at most {} MB per file",
+                        size / 1_048_576,
+                        (max / 1_048_576.0).floor()
+                    )));
+                }
+                let Some(bytes) = decode_base64(&data) else {
                     return Err(invalid(
                         "base64 is not base64 data: send only the encoded bytes",
                     ));
                 };
+                drop(data);
                 let r = ctx
                     .wiki
                     .upload(&p.id, &filename, bytes)
@@ -628,12 +740,12 @@ pub fn tools() -> Vec<Tool> {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
-                let image = Regex::new(r"(?i)\.(png|jpe?g|gif|webp|svg)$").expect("valid regex");
-                let embed = if image.is_match(&filename) {
-                    format!("![{filename}]({file})")
-                } else {
-                    format!("[{filename}]({file})")
-                };
+                static IMAGE: OnceLock<Regex> = OnceLock::new();
+                let embed = markdown_link(
+                    &filename,
+                    &file,
+                    regex(&IMAGE, r"(?i)\.(png|jpe?g|gif|webp|svg)$").is_match(&filename),
+                );
                 success(
                     json!({ "file": file, "url": ctx.wiki.session.absolute(&file), "markdown": embed }),
                 )

@@ -304,6 +304,15 @@ fn history(ed: &mut Burrow) {
         )
         .json();
     assert_ne!(restored["version"], p["version"]);
+    // The answer names the version that was replaced, so the restore can be undone.
+    assert!(restored["previousVersion"].is_string());
+    let current = read(ed, str_of(&p["id"]))["version"].clone();
+    assert_eq!(restored["version"], current);
+    let stale = ed.call(
+        "write_restore_revision",
+        json!({ "page": p["id"], "revision": first, "version": "old" }),
+    );
+    assert_re(&stale.text, "changed since your read");
     assert_eq!(
         read(ed, "runbooks/deploy-guide")["content"],
         "# Deploy Guide\n"
@@ -495,6 +504,11 @@ fn delete(ed: &mut Burrow) {
     assert_has(
         &deleted.json(),
         json!({ "deleted": "docs", "recursive": true }),
+    );
+    assert!(
+        deleted.text.contains("docs/team/onboarding"),
+        "the answer lists what went with the page:\n{}",
+        deleted.text
     );
     assert!(
         ed.call("read_page", json!({ "page": "docs/team/onboarding" }))

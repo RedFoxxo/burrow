@@ -20,6 +20,9 @@ macro_rules! handler {
 }
 pub(super) use handler;
 
+/// The longest `read_tree` answer, in lines.
+const MAX_TREE_LINES: usize = 500;
+
 fn limit(name: &'static str, max: i64, description: &'static str) -> crate::schema::Field {
     integer(name, Some(1), Some(max))
         .optional()
@@ -75,6 +78,11 @@ pub fn tools() -> Vec<Tool> {
                     None if truthy(&field(&c, "authDisabled")) => {
                         json!("(no sign-in on this wiki)")
                     }
+                    None if ctx.config.username.is_empty()
+                        && truthy(&field(&c, "publicAccess")) =>
+                    {
+                        json!("(anonymous: this wiki is open for reading)")
+                    }
                     None => Value::Null,
                 };
                 let max_upload = c
@@ -126,7 +134,15 @@ pub fn tools() -> Vec<Tool> {
                     node = find_node(&tree, &id)
                         .ok_or_else(|| failure(format!("\"{under}\" is not in the tree"), None))?;
                 }
-                success(json!(tree_lines(node, depth)))
+                let lines = tree_lines(node, depth);
+                let shown: Vec<&str> = lines.lines().take(MAX_TREE_LINES + 1).collect();
+                if shown.len() > MAX_TREE_LINES {
+                    return success(json!(format!(
+                        "{}\n… more pages than fit here: list below one page with under, or lower depth",
+                        shown[..MAX_TREE_LINES].join("\n")
+                    )));
+                }
+                success(json!(lines))
             }),
         },
         Tool {
@@ -565,7 +581,11 @@ pub fn tools() -> Vec<Tool> {
                             .unwrap_or("")
                             .to_string()
                     };
-                    line_diff(&text(&b), &text(&t), 2)
+                    let (before, after) = (text(&b), text(&t));
+                    // Quadratic in the page size: off the thread that serves the other calls.
+                    tokio::task::spawn_blocking(move || line_diff(&before, &after, 2))
+                        .await
+                        .unwrap_or(None)
                 } else {
                     Some("(content unchanged)".into())
                 };

@@ -975,7 +975,7 @@
     },
     {
       "name": "write_restore_revision",
-      "description": "Bring a page back to a past revision (the current state stays in the history).",
+      "description": "Bring a page back to a past revision (the current state stays in the history; the answer names its version as previousVersion).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -983,6 +983,11 @@
             "type": "string",
             "minLength": 1,
             "description": "Page id or path"
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "description": "version from your last read of the page"
           },
           "revision": {
             "type": "string",

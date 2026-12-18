@@ -3,6 +3,7 @@
 //! `cargo test` skips these tests because the first run downloads LeafWiki;
 //! `cargo test -- --include-ignored` runs them too.
 
+mod behaviour;
 mod client;
 mod leafwiki;
 mod session;

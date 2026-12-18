@@ -26,6 +26,12 @@ struct Sent {
 #[derive(Clone, Default)]
 struct FakeWiki {
     sent: Arc<Mutex<Vec<Sent>>>,
+    /// Every GET path, in order.
+    gets: Arc<Mutex<Vec<String>>>,
+    /// How many saves of p1 still fail with `page_version_conflict`.
+    conflicts: Arc<Mutex<u32>>,
+    /// Content of p1, when it differs from the default.
+    content: Arc<Mutex<Option<String>>>,
 }
 
 fn page() -> Value {
@@ -37,6 +43,9 @@ impl Transport for FakeWiki {
         Box::pin(async move {
             let path = url::Url::parse(&request.url).unwrap().path().to_string();
             let method = request.method.as_str();
+            if method == "GET" {
+                self.gets.lock().unwrap().push(path.clone());
+            }
             if method != "GET" {
                 let body = match &request.body {
                     Body::Json(text) => serde_json::from_str(text).unwrap(),
@@ -63,7 +72,22 @@ impl Transport for FakeWiki {
                         json!({ "id": "root", "title": "", "slug": "", "path": "", "version": "", "position": 0, "kind": "section", "children": [child] }),
                     )
                 }
-                ("GET", "/api/pages/p1") => ok(page()),
+                ("GET", "/api/pages/p1") => {
+                    let mut p = page();
+                    if let Some(content) = self.content.lock().unwrap().clone() {
+                        p["content"] = json!(content);
+                    }
+                    ok(p)
+                }
+                ("GET", "/api/pages/by-path") if request.url.ends_with("path=deploy") => ok(page()),
+                ("PUT", "/api/pages/p1") if *self.conflicts.lock().unwrap() > 0 => {
+                    *self.conflicts.lock().unwrap() -= 1;
+                    Response {
+                        status: 409,
+                        body: Ok(json!({ "error": { "code": "page_version_conflict", "message": "Page was changed by another request" } }).to_string()),
+                        ..Response::default()
+                    }
+                }
                 ("PUT", "/api/pages/p1") => {
                     let mut saved = page();
                     saved["version"] = json!("v2");
@@ -323,4 +347,103 @@ fn page_has_children_advice_follows_the_refused_request() {
     let convert = refused("POST /api/pages/convert/p1");
     assert!(convert.contains("write_move"), "{convert}");
     assert!(!convert.contains("recursive: true"), "{convert}");
+}
+
+#[tokio::test]
+async fn merge_writes_read_the_page_again_after_a_concurrent_edit() {
+    for (tool, args, field) in [
+        (
+            "write_append",
+            json!({ "page": "p1", "text": "more" }),
+            "content",
+        ),
+        ("write_tags", json!({ "page": "p1", "add": ["x"] }), "tags"),
+        (
+            "write_properties",
+            json!({ "page": "p1", "set": { "a": "b" } }),
+            "properties",
+        ),
+    ] {
+        let wiki = FakeWiki::default();
+        *wiki.conflicts.lock().unwrap() = 1;
+        let (ctx, tools) = connect(&wiki);
+        let r = call(&ctx, &tools, tool, &args).await;
+        assert!(!r.is_error, "{tool}: {r:?}");
+        let sent = wiki.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2, "{tool}: one refused save, one repeated");
+        assert_eq!(sent[0].body[field], sent[1].body[field], "{tool}");
+    }
+
+    // A page that keeps changing ends in LeafWiki's error after a few attempts.
+    let wiki = FakeWiki::default();
+    *wiki.conflicts.lock().unwrap() = 100;
+    let (ctx, tools) = connect(&wiki);
+    let r = call(
+        &ctx,
+        &tools,
+        "write_append",
+        &json!({ "page": "p1", "text": "more" }),
+    )
+    .await;
+    assert!(
+        r.is_error && r.text.contains("page_version_conflict"),
+        "{r:?}"
+    );
+    assert_eq!(wiki.sent.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn write_edit_text_matches_a_page_with_windows_line_endings() {
+    let wiki = FakeWiki::default();
+    *wiki.content.lock().unwrap() = Some("# Deploy\r\n\r\nstep one\r\nstep two\r\n".into());
+    let (ctx, tools) = connect(&wiki);
+    let r = call(
+        &ctx,
+        &tools,
+        "write_edit_text",
+        &json!({ "page": "p1", "version": "v1", "find": "step one\nstep two", "replace": "first\nsecond" }),
+    )
+    .await;
+    assert!(!r.is_error, "{r:?}");
+    assert_eq!(
+        wiki.sent.lock().unwrap()[0].body["content"],
+        json!("# Deploy\r\n\r\nfirst\r\nsecond\r\n")
+    );
+}
+
+#[tokio::test]
+async fn write_upload_asset_escapes_the_name_in_the_markdown_link() {
+    let wiki = FakeWiki::default();
+    let (ctx, tools) = connect(&wiki);
+    let r = call(
+        &ctx,
+        &tools,
+        "write_upload_asset",
+        &json!({ "page": "p1", "filename": "plan [v1].png", "base64": "AAEC" }),
+    )
+    .await;
+    assert!(!r.is_error, "{r:?}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&r.text).unwrap()["markdown"],
+        json!("![plan \\[v1\\].png](/assets/p1/a.png)")
+    );
+}
+
+#[tokio::test]
+async fn a_slug_is_looked_up_by_path_first_and_an_id_with_capitals_by_id_first() {
+    let wiki = FakeWiki::default();
+    let (ctx, tools) = connect(&wiki);
+    let r = call(&ctx, &tools, "read_page", &json!({ "page": "deploy" })).await;
+    assert!(!r.is_error, "{r:?}");
+    assert_eq!(
+        *wiki.gets.lock().unwrap(),
+        ["/api/config", "/api/pages/by-path"]
+    );
+
+    wiki.gets.lock().unwrap().clear();
+    call(&ctx, &tools, "read_page", &json!({ "page": "Ab-1xYz_9" })).await;
+    assert_eq!(
+        *wiki.gets.lock().unwrap(),
+        ["/api/pages/Ab-1xYz_9", "/api/pages/by-path"]
+    );
 }

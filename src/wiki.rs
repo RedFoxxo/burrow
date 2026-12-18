@@ -162,22 +162,36 @@ impl Wiki {
         self.get(spec).await
     }
 
-    /// A page by id or by path. A value with a `/` is a path; otherwise the id is tried first
-    /// and the path second, since top-level slugs look like ids.
+    /// A page by id or by path. A value with a `/` is a path. Otherwise ids and top-level slugs
+    /// look alike, so one is tried and the other follows on a 404. Ids are mixed-case random
+    /// strings and slugs are mostly lowercase, so that is the order tried first.
     pub async fn resolve(&self, reference: &str) -> Res<Page> {
         let value = reference.trim();
         if value.contains('/') {
             return self.page_by_path(value).await;
+        }
+        let looks_like_slug = !value.chars().any(|c| c.is_ascii_uppercase());
+        let not_found = |e: WikiErr| WikiErr {
+            message: format!("No page has the id or path \"{value}\""),
+            ..e
+        };
+        if looks_like_slug {
+            let by_path = self.page_by_path(value).await;
+            match &by_path {
+                Err(e) if e.status == 404 => {}
+                _ => return by_path,
+            }
+            return match self.page(value).await {
+                Err(e) if e.status == 404 => Err(not_found(by_path.unwrap_err())),
+                other => other,
+            };
         }
         let by_id = self.page(value).await;
         match &by_id {
             Err(e) if e.status == 404 => {}
             _ => return by_id,
         }
-        self.page_by_path(value).await.map_err(|e| WikiErr {
-            message: format!("No page has the id or path \"{value}\""),
-            ..e
-        })
+        self.page_by_path(value).await.map_err(not_found)
     }
 
     pub async fn search(&self, q: &str, offset: Option<i64>, limit: Option<i64>) -> Res<Value> {
