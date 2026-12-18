@@ -10,9 +10,15 @@ purpose.
 - `src/http.rs`: the only code that talks to LeafWiki. Cookie session, CSRF,
   refresh, one repeat after a 401 (none when a sign-in finished meanwhile).
   Never follows redirects; a rejected password or TOTP account is remembered and
-  not retried. Every outcome is a `Result`; never panic for HTTP failures. The
-  `Transport` trait is the seam the tests replace.
-- `src/wiki.rs`: one method per route. `resolve(ref)` takes an id or a path.
+  not retried. A 403 "Invalid CSRF token" fetches `/config` and sends the call
+  once more. GETs that failed for a moment (no answer, 429, 502-504) repeat up
+  to twice with `Retry-After` or a jittered wait; changes are never repeated and
+  say they may have been applied. A wiki with `publicAccess` and no account is
+  read without cookies. Every outcome is a `Result`; never panic for HTTP
+  failures. The `Transport` trait is the seam the tests replace.
+- `src/wiki.rs`: one method per route. `resolve(ref)` takes an id or a path (a value
+  without capitals tries the path first, anything else the id first; the other
+  follows on a 404).
   Pages and tree nodes are typed (only the fields read); other answers stay JSON
   and keep LeafWiki's key order.
 - `src/tools/{read,write,delete}.rs`: tools, grouped by tier. The name prefix is
@@ -42,7 +48,9 @@ the built executable over stdio against a real LeafWiki (`cargo test --
 ## LeafWiki API facts (v0.15.2)
 
 There is no complete API description: `docs/api/swagger.json` on LeafWiki's
-`main` covers 12 read routes and was absent from the v0.14.2 tag. Routes come
+`main` covers 12 routes (health, broken links, links, properties, search, tags,
+share links; no page, auth or write routes) and was absent from the v0.14.2
+tag; at v0.15.2 it still covers the same 12. Routes come
 from `internal/wiki/*/routes.go` at the tag; shapes from a running instance.
 
 - **Sign-in**: `GET /api/config` sets the CSRF cookie and answers
@@ -60,6 +68,9 @@ from `internal/wiki/*/routes.go` at the tag; shapes from a running instance.
 - **Search** (v0.15.1): `GET /api/search` answers 400 `search_missing_query`
   for a whitespace-only `q` without tags (burrow refuses it before sending);
   grouped and column-filter queries such as `(foo) bar` or `content:bravo` work.
+- **Public access** (`--public-access`): `/api/config` answers
+  `publicAccess: true` and reads need no sign-in; writes answer 401 without one.
+- **IDs** look like `Um0bnSmOg` (nine mixed-case characters), unlike slugs.
 - **API keys** are experimental (`--enable-api-key-management`, as of v0.14.2):
   `Authorization: Bearer lw_…`, CSRF skipped, rights = role(user) ∩ role(key).
   burrow does not use them yet.

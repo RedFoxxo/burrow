@@ -115,6 +115,20 @@ On Linux and macOS, make it executable: `chmod +x burrow`. On macOS, a file
 downloaded with a browser also needs `xattr -d com.apple.quarantine burrow`
 once.
 
+### Checking a download
+
+Every release binary and `burrow.mcpb` carries a GitHub provenance
+attestation, which proves the file was built by this repository's release
+workflow. With the [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify burrow-linux-x64 --repo RedFoxxo/burrow
+```
+
+The install scripts check the download against the release's `SHA256SUMS`.
+That catches a corrupted download, not a tampered release: verify the
+attestation if you need that.
+
 ### From source or Docker
 
 - 🦀 With Rust: `cargo install burrow-mcp --locked` (the crate is `burrow-mcp`;
@@ -131,8 +145,8 @@ passes to it:
 | Variable | Required | Purpose |
 |---|---|---|
 | `LEAFWIKI_URL` | ✅ | Wiki root, e.g. `https://wiki.example.com` (a base path like `/wiki` is fine, no `/api`). `https` only, except for `localhost`, `127.0.0.1` and `[::1]` |
-| `LEAFWIKI_USERNAME` | when the wiki has sign-in | Your LeafWiki username or email |
-| `LEAFWIKI_PASSWORD` | when the wiki has sign-in | Its password. Never logged |
+| `LEAFWIKI_USERNAME` | when the wiki needs sign-in | Your LeafWiki username or email. Leave it out on a wiki with public access to read it anonymously |
+| `LEAFWIKI_PASSWORD` | when the wiki needs sign-in | Its password. Never logged |
 | `BURROW_READ_ONLY` | | `true` registers only the `read_` tools (default `false`) |
 
 🔒 Keep the password out of config files: export `LEAFWIKI_USERNAME` and
@@ -303,9 +317,13 @@ Your client sends every listed tool to the model with each request:
   `write_refactor` and `delete_page` need the `version` from your last read. If
   someone changed the page since, nothing is sent and the answer says who
   changed it. The other write tools change the latest version, and only the
-  part they name: tags, properties and appended text merge with what is there.
+  part they name: tags, properties and appended text merge with what is there,
+  and merge again once if someone saves in between. `write_restore_revision`
+  takes an optional `version` and answers with the `previousVersion` it
+  replaced.
 - 🗑️ **No surprise deletes.** `delete_page` refuses a page with children
-  unless `recursive: true`.
+  unless `recursive: true`, and then lists the pages that went with it
+  (`alsoDeleted`).
 - 📎 **No local files.** `write_upload_asset` takes base64 data (a `data:` URL
   is fine); burrow never reads your disk.
 
@@ -320,6 +338,20 @@ Your client sends every listed tool to the model with each request:
   location; `write_refactor` does, for pages.
 - Admin screens (users, backups, snapshots, branding, API keys, import) are
   left out on purpose.
+- A change that gets no answer (timeout, dropped connection) may have been
+  applied: burrow says so and never sends it twice by itself. Only reads are
+  repeated, up to twice, after a short wait.
+- 🔒 **Security notes.**
+  - Page text was written by other people and is returned as it is: a page can
+    contain instructions meant for your assistant. Keep `ask` rules on the
+    `write_` and `delete_` tiers.
+  - `BURROW_READ_ONLY` hides the write tools but does not limit the account.
+    For a real boundary, sign in with a viewer account.
+  - Since v0.15.1 LeafWiki allows `class` attributes in raw HTML in pages. An
+    assistant that copies untrusted text into a page can add markup that
+    covers the page for readers; review what it writes.
+  - CI runs the real-wiki tests on Linux only; macOS and Windows run the unit
+    tests.
 
 ## ⬆️ Upgrading from 1.x
 

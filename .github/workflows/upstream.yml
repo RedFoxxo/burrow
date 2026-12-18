@@ -1,0 +1,39 @@
+# Weekly: is there a newer LeafWiki than the one burrow is tested against? One issue says so.
+name: upstream
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  leafwiki:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the pinned LeafWiki with the latest release
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/^pub const LEAFWIKI_VERSION: &str = "\(v[^"]*\)";/\1/p' tests/wiki/leafwiki.rs)
+          latest=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/perber/leafwiki/releases/latest | jq -r .tag_name)
+          echo "pinned=$pinned latest=$latest"
+          [ -n "$pinned" ] && [ -n "$latest" ] && [ "$latest" != null ]
+          if [ "$pinned" = "$latest" ]; then
+            exit 0
+          fi
+          title="Upstream: LeafWiki $latest is out"
+          body="burrow is tested against LeafWiki $pinned; $latest is the latest release. See \"Moving to a new LeafWiki release\" in DEVELOPMENT.md."
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body (checked $(date -u +%F))"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

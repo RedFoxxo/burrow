@@ -27,7 +27,8 @@ golden files with it.
 
 The real-wiki tests (`tests/wiki/`) are ignored by a plain `cargo test` because
 the first run downloads the LeafWiki release named in `tests/wiki/leafwiki.rs`
-into `target/tmp/leafwiki/` and checks its sha256. Each test starts LeafWiki on
+into `target/tmp/leafwiki/` and compares it with the `.sha256` file of the same release (that
+catches a corrupted download, not a tampered release). Each test starts LeafWiki on
 a free local port with throwaway data, revisions and link refactoring on, plus
 an editor and a viewer account, and talks to burrow over stdio as an MCP client
 does. The tool scenario fails if a tool was never called, so a new tool needs a
@@ -42,7 +43,12 @@ update the token figures under "Tools" in `README.md`.
 
 1. Change `LEAFWIKI_VERSION` in `tests/wiki/leafwiki.rs`.
 2. `cargo test -- --include-ignored`. Fix what broke; record new API facts in `CLAUDE.md`.
-3. Update "Tested against" in `README.md` and the changelog.
+3. Update the version in "Tested against" in `README.md`, the heading "LeafWiki API
+   facts (vX.Y.Z)" in `CLAUDE.md`, the version in the first comment of `src/wiki.rs`,
+   and add a line to the changelog.
+
+The weekly `upstream` workflow opens an issue ("Upstream: LeafWiki … is out") when
+the pinned version is behind the latest release.
 
 ## Releasing
 
@@ -55,7 +61,9 @@ update the token figures under "Tools" in `README.md`.
    `burrow.mcpb` (`mcpb/build.sh`), starts the bundle on macOS and Linux
    (`mcpb/smoke.sh`), publishes a GitHub Release with the files, `SHA256SUMS`
    and the changelog section, then publishes `server.json` to the MCP Registry
-   with the new version, bundle URL and checksum.
+   with the new version, bundle URL and checksum. The binaries and the bundle
+   get a GitHub provenance attestation (`gh attestation verify <file> --repo
+   RedFoxxo/burrow`).
 4. `cargo publish` puts the crate `burrow-mcp` on crates.io (needs the
    crates.io sign-in; not automated yet).
 

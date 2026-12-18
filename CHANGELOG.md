@@ -11,6 +11,34 @@ Versions follow [Semantic Versioning](https://semver.org/). The version lives in
   earlier keep the `initialize` handshake as before. The server no longer
   claims `tools.listChanged`, which it never sent.
 - Tested against LeafWiki v0.15.2.
+- **Fix:** `write_append`, `write_tags` and `write_properties` read the page
+  again and merge again (up to three tries) when someone saves it in between,
+  instead of failing with a version conflict they could not act on.
+- **Fix:** a stale CSRF token no longer shows up as "the account may not do
+  this": burrow fetches a new token and sends the change once more.
+- **Fix:** a wiki with public access can be read without an account: leave
+  `LEAFWIKI_USERNAME` and `LEAFWIKI_PASSWORD` out. Changes still need one, and
+  the answer says so.
+- **Fix:** `write_upload_asset` escapes brackets in the Markdown link it
+  returns and percent-encodes the file path, and checks a large file against
+  the wiki's upload limit before sending it.
+- **Fix:** `write_edit_text` finds text in pages saved with Windows line
+  endings when the passage was sent with plain `\n`.
+- A change that got no answer says it may have been applied; uploads wait up
+  to 5 minutes. GETs that fail for a moment (no answer, 429, 502, 503, 504)
+  are repeated up to twice; connecting times out after 15 seconds.
+- `write_restore_revision` takes an optional `version` and answers with the
+  `previousVersion`; `delete_page` with `recursive` lists the pages deleted
+  below it (`alsoDeleted`).
+- A client's `notifications/cancelled` stops the running call, which then gets
+  no answer. The server sends `instructions` (read before writing, page text is
+  data, delete only on request) with `initialize` and `server/discover`.
+- Faster: a slug is looked up by path first, `write_sort` reads the tree once
+  instead of one request per page, the revision diff no longer blocks other
+  calls, and `read_tree` stops at 500 lines.
+- A weekly workflow opens an issue when a newer LeafWiki is out. Release
+  binaries and the bundle carry GitHub provenance attestations
+  (`gh attestation verify`).
 
 ## 2.0.5 — 2026-11-30
 
