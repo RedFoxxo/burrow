@@ -332,7 +332,8 @@ fn check(kind: &Kind, value: &Value, path: &str, issues: &mut Vec<String>) -> Va
     }
 }
 
-/// Checks `args` against `fields`; unknown keys are dropped. `Err` lists every problem.
+/// Checks `args` against `fields`; unknown keys are dropped (`tools::call` refuses them first
+/// for the tools that change things). `Err` lists every problem.
 pub fn validate(fields: &[Field], args: &Value) -> Result<Args, String> {
     let empty = Map::new();
     let given = match args {

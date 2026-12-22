@@ -715,6 +715,10 @@
           "text": {
             "type": "string",
             "description": "Markdown to put in; the heading line is not part of it"
+          },
+          "whole": {
+            "description": "Needed to replace a section of over 30000 characters: confirms you have read the whole section",
+            "type": "boolean"
           }
         },
         "required": [

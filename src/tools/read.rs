@@ -776,7 +776,8 @@ pub fn tools() -> Vec<Tool> {
             ],
             handler: handler!(|ctx, args| {
                 let p = with_page(ctx, &args.str("page")).await?;
-                let parent = args.opt_str("parent");
+                // An empty parent is one left out; "/" is the top level.
+                let parent = args.opt_str("parent").filter(|p| !p.is_empty());
                 let target = parent_id(ctx, parent.as_deref()).await?;
                 let moving = parent.is_some();
                 let mut input = json!({

@@ -28,19 +28,23 @@ purpose.
 - `src/schema.rs`: one parameter definition gives the JSON schema the model
   reads and the argument validation. The schema has no `$schema`, `execution`,
   default-valued hints or other noise: every byte there is model tokens on
-  every request. `tests/golden/` pins the whole `tools/list`.
+  every request. `tests/golden/` pins the whole `tools/list`. `write_` and
+  `delete_` tools refuse unknown arguments (`tools::call`); `read_` tools drop
+  them.
 - `src/mcp.rs`: the wiring to the shared `mcp-den` crate (library `den`), which speaks
   MCP over stdio: both eras (`initialize`, and per-request `_meta` versions with
   `server/discover`), concurrent `tools/call`, cancellation, panic safety, `ping`. burrow
   implements `den::Handler` over `tools::call`, builds `den::Server` with its name, version,
   tool list and instructions, and keeps the default `OnClose::Finish`. Tool failures stay
   `isError` results, as before.
-- `src/sections.rs`: Markdown headings (ATX only, not inside fenced code), which
+- `src/sections.rs`: Markdown headings (ATX only, not inside code or HTML blocks, whose
+  ranges `pulldown-cmark` gives), which
   heading a reference names (`#n`, text, or a `A > B` path; ambiguous ones are
   refused with candidates), the outline, character windows for
   `offset`/`limit`, and section edits. A section includes its subsections.
   `read_page` and `read_revision` cut content at 30,000 characters by default;
-  `write_update_page` refuses new `content` for a longer page without `whole: true`.
+  `write_update_page` refuses new `content` for a longer page without `whole: true`,
+  and `write_edit_section` refuses to replace a longer section without it.
   `Wiki::tree()` is cached for 10 s and dropped by every non-GET (a counter
   keeps a read that overlapped a change out of the cache); tools that change
   things use `tree_fresh()`.
@@ -51,7 +55,8 @@ purpose.
 ## Stack
 
 Rust (edition 2024, stable): `tokio` (one thread), `mcp-den` (the MCP layer), `reqwest` with rustls and
-aws-lc-rs (post-quantum key exchange, X25519MLKEM768 first), `serde_json`, `regex`. No other runtime dependency. `tests/wiki/` runs
+aws-lc-rs (post-quantum key exchange, X25519MLKEM768 first), `serde_json`, `regex`,
+`pulldown-cmark` (no default features). No other runtime dependency. `tests/wiki/` runs
 the built executable over stdio against a real LeafWiki (`cargo test --
 --include-ignored`).
 

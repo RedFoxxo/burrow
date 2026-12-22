@@ -1,6 +1,10 @@
 //! Markdown sections: the headings of a page, which one a reference names, and edits to one
 //! section. A section runs from its heading to the next heading of the same or a higher level,
-//! so it holds its subsections. Only ATX headings (`## Title`) count, and not inside fenced code.
+//! so it holds its subsections. Only ATX headings (`## Title`) count, and not inside code or HTML blocks.
+
+use std::ops::Range;
+
+use pulldown_cmark::{Event, Parser, Tag};
 
 /// One heading and the section under it. Offsets are byte positions in the content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,37 +50,34 @@ fn atx(line: &str) -> Option<(usize, String)> {
     Some((level, title.to_string()))
 }
 
-/// The opening or closing fence of a code block: its character and length.
-fn fence(line: &str) -> Option<(char, usize, bool)> {
-    let rest = line.trim_end_matches(['\r', '\n']);
-    let trimmed = rest.trim_start_matches(' ');
-    if rest.len() - trimmed.len() > 3 {
-        return None;
-    }
-    let c = trimmed.chars().next().filter(|c| *c == '`' || *c == '~')?;
-    let n = trimmed.chars().take_while(|x| *x == c).count();
-    (n >= 3).then(|| (c, n, trimmed[n..].trim().is_empty()))
+/// Byte ranges of the code blocks, fenced or indented, and of the HTML blocks. A Markdown
+/// parser finds them, because a fence may sit in a list item or a quote and then ends where
+/// that does. Comments are left out: one never closed would hide the rest of the page.
+fn opaque_blocks(content: &str) -> Vec<Range<usize>> {
+    Parser::new(content)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            let opaque = match event {
+                Event::Start(Tag::CodeBlock(_)) => true,
+                Event::Start(Tag::HtmlBlock) => {
+                    !content[range.clone()].trim_start().starts_with("<!--")
+                }
+                _ => false,
+            };
+            opaque.then_some(range)
+        })
+        .collect()
 }
 
 pub fn headings(content: &str) -> Vec<Heading> {
     let mut found: Vec<Heading> = Vec::new();
-    let mut open: Option<(char, usize)> = None;
+    let opaque = opaque_blocks(content);
     let mut at = 0;
     for (index, line) in content.split_inclusive('\n').enumerate() {
         let start = at;
         at += line.len();
-        if let Some((c, n)) = open {
-            if fence(line).is_some_and(|(fc, fnum, bare)| fc == c && fnum >= n && bare) {
-                open = None;
-            }
+        if opaque.iter().any(|block| block.contains(&start)) {
             continue;
-        }
-        if let Some((c, n, _)) = fence(line) {
-            // A backtick fence's info string may not hold a backtick.
-            if c == '~' || !line.trim_start()[n..].contains('`') {
-                open = Some((c, n));
-                continue;
-            }
         }
         if let Some((level, title)) = atx(line) {
             found.push(Heading {
@@ -326,6 +327,48 @@ mod tests {
             headings("#nospace\n    # indented\n```md\n# a\n```\n~~~\n## b\n~~~\n####### 7\n#\n");
         assert_eq!(h.len(), 1);
         assert_eq!(h[0].title, "");
+    }
+
+    #[test]
+    fn a_fence_opened_on_a_list_marker_line_hides_its_hashes_and_closes() {
+        for (open, close) in [
+            ("- ```sh", "  ```"),
+            ("1. ```sh", "   ```"),
+            ("* ~~~", "  ~~~"),
+            ("- outer\n  - ```sh", "    ```"),
+            ("- outer\n    - ```sh", "      ```"),
+            ("10) ```", "    ```"),
+        ] {
+            // The code sits as deep as its closer, so it stays inside the list item.
+            let indent = &close[..close.len() - close.trim_start().len()];
+            let page = format!(
+                "## Install\n\n{open}\n{indent}# not a heading\n{close}\n\n## Usage\n\nx\n"
+            );
+            for page in [page.clone(), page.replace('\n', "\r\n")] {
+                let h = headings(&page);
+                let titles: Vec<_> = h.iter().map(|h| h.title.as_str()).collect();
+                assert_eq!(titles, ["Install", "Usage"], "{page:?}");
+                assert!(edit(&page, &h[0], Edit::Replace, "new").contains("## Usage"));
+            }
+        }
+    }
+
+    #[test]
+    fn an_unclosed_fence_in_a_list_item_ends_with_the_item() {
+        for page in [
+            "## Install\n\n- ```sh\n  make\n\n## Usage\n\nx\n",
+            "## Install\n\n1. ~~~\n   make\nafter the list\n\n## Usage\n",
+        ] {
+            assert_eq!(headings(page).len(), 2, "{page:?}");
+        }
+    }
+
+    #[test]
+    fn hashes_in_an_html_block_are_not_headings() {
+        // No blank line after the tag: Markdown shows all of it as HTML, the fence included.
+        let page = "## Install\n\n<details>\n<summary>Linux</summary>\n```sh\n# as root\nmake\n```\n</details>\n\n## Usage\n\n<!-- ## Draft -->\n<!--\n## Later\n-->\n\n## End\n";
+        let titles: Vec<_> = headings(page).into_iter().map(|h| h.title).collect();
+        assert_eq!(titles, ["Install", "Usage", "Later", "End"]);
     }
 
     #[test]

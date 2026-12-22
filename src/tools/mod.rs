@@ -125,17 +125,45 @@ pub async fn call(ctx: &Ctx, tools: &[Tool], name: &str, args: &Value) -> ToolRe
             is_error: true,
         };
     };
+    let refused = |problems: String| ToolResult {
+        text: format!(
+            "MCP error -32602: Input validation error: Invalid arguments for tool {name}: {problems}"
+        ),
+        is_error: true,
+    };
+    // A tool that changes the wiki must not act on part of what was asked.
+    if tier_of(name) != Some(Tier::Read)
+        && let Some(unknown) = unknown_arguments(tool, args)
+    {
+        return refused(unknown);
+    }
     match schema::validate(&tool.fields, args) {
-        Err(problems) => ToolResult {
-            text: format!(
-                "MCP error -32602: Input validation error: Invalid arguments for tool {name}: {problems}"
-            ),
-            is_error: true,
-        },
+        Err(problems) => refused(problems),
         Ok(args) => (tool.handler)(ctx, args)
             .await
             .unwrap_or_else(|early| early),
     }
+}
+
+/// Names the arguments `tool` has no parameter for, if there are any.
+fn unknown_arguments(tool: &Tool, args: &Value) -> Option<String> {
+    let unknown: Vec<&str> = args
+        .as_object()?
+        .keys()
+        .map(String::as_str)
+        .filter(|key| tool.fields.iter().all(|f| f.name != *key))
+        .collect();
+    if unknown.is_empty() {
+        return None;
+    }
+    let mut problems: Vec<String> = unknown
+        .iter()
+        .map(|key| format!("unknown argument \"{key}\""))
+        .collect();
+    if tool.name == "write_update_page" && unknown.contains(&"section") {
+        problems.push("to change one section use write_edit_section".into());
+    }
+    Some(problems.join("; "))
 }
 
 /// Text answers stay as they are; anything else is compact JSON.

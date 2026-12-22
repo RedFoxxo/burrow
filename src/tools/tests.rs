@@ -821,3 +821,84 @@ async fn write_edit_section_refuses_an_ambiguous_heading_with_the_candidates() {
     );
     assert!(wiki.sent.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn changing_tools_refuse_unknown_arguments_and_reading_tools_drop_them() {
+    let wiki = FakeWiki::default();
+    let (ctx, tools) = connect(&wiki);
+    let r = call(
+        &ctx,
+        &tools,
+        "write_update_page",
+        &json!({ "page": "p1", "version": "v1", "section": "Setup", "content": "x" }),
+    )
+    .await;
+    assert!(r.is_error, "{}", r.text);
+    assert!(
+        r.text.contains("unknown argument \"section\"") && r.text.contains("write_edit_section"),
+        "{}",
+        r.text
+    );
+    let r = call(
+        &ctx,
+        &tools,
+        "delete_page",
+        &json!({ "page": "p1", "version": "v1", "force": true }),
+    )
+    .await;
+    assert!(
+        r.is_error && r.text.contains("unknown argument \"force\""),
+        "{}",
+        r.text
+    );
+    assert!(wiki.sent.lock().unwrap().is_empty());
+    let r = call(
+        &ctx,
+        &tools,
+        "read_page",
+        &json!({ "page": "p1", "extra": 1 }),
+    )
+    .await;
+    assert!(!r.is_error, "{}", r.text);
+}
+
+#[tokio::test]
+async fn write_edit_section_replaces_a_section_longer_than_read_page_shows_only_with_whole() {
+    let wiki = FakeWiki::default();
+    *wiki.content.lock().unwrap() = Some(format!("# Guide\n\n{}\n", "x".repeat(40_000)));
+    let (ctx, tools) = connect(&wiki);
+    let args = |mode: &str, whole: Option<bool>| {
+        let mut a = json!({ "page": "p1", "version": "v1", "section": "#1", "mode": mode, "text": "short" });
+        if let Some(whole) = whole {
+            a["whole"] = json!(whole);
+        }
+        a
+    };
+    for whole in [None, Some(false)] {
+        let r = call(&ctx, &tools, "write_edit_section", &args("replace", whole)).await;
+        assert!(r.is_error && r.text.contains("whole"), "{}", r.text);
+    }
+    assert!(wiki.sent.lock().unwrap().is_empty());
+    for (mode, whole) in [("replace", Some(true)), ("append", None), ("prepend", None)] {
+        let r = call(&ctx, &tools, "write_edit_section", &args(mode, whole)).await;
+        assert!(!r.is_error, "{}", r.text);
+    }
+    assert_eq!(wiki.sent.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn an_empty_parent_renames_instead_of_moving_to_the_top_level() {
+    for name in ["write_refactor", "read_refactor_preview"] {
+        let wiki = FakeWiki::default();
+        let (ctx, tools) = connect(&wiki);
+        let mut args = json!({ "page": "p1", "title": "New title", "parent": "" });
+        if name == "write_refactor" {
+            args["version"] = json!("v1");
+        }
+        call(&ctx, &tools, name, &args).await;
+        let sent = wiki.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{name}");
+        assert_eq!(sent[0].body["kind"], "rename", "{name}");
+        assert_eq!(sent[0].body.get("parentId"), None, "{name}");
+    }
+}

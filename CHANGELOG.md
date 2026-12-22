@@ -3,6 +3,19 @@
 Versions follow [Semantic Versioning](https://semver.org/). The version lives in
 `Cargo.toml`.
 
+## Unreleased
+
+- **Fix:** a code fence opened on a list line (``- ```sh``) is recognised, so
+  headings after it are found again; before, `write_edit_section` could delete
+  the sections that followed. Code blocks are now found with `pulldown-cmark`.
+- **Fix:** `write_` and `delete_` tools refuse arguments they do not know
+  instead of dropping them; `write_update_page` with `section` replaced the
+  whole page. `read_` tools still ignore them.
+- **Fix:** `write_edit_section` refuses to replace a section longer than
+  30,000 characters unless `whole: true`. New optional parameter `whole`.
+- **Fix:** an empty `parent` in `write_refactor` and `read_refactor_preview`
+  counts as left out; before, it moved the page to the top level.
+
 ## 2.1.0 — 2026-12-18
 
 - **TLS.** TLS prefers post-quantum key exchange (X25519MLKEM768) with aws-lc-rs instead of ring.

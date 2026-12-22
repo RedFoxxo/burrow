@@ -355,6 +355,9 @@ pub fn tools() -> Vec<Tool> {
                 ),
                 one_of("mode", &["replace", "append", "prepend"]),
                 text("text").describe("Markdown to put in; the heading line is not part of it"),
+                boolean("whole").optional().describe(
+                    "Needed to replace a section of over 30000 characters: confirms you have read the whole section",
+                ),
             ],
             handler: handler!(|ctx, args| {
                 let p = with_page(ctx, &args.str("page")).await?;
@@ -373,7 +376,19 @@ pub fn tools() -> Vec<Tool> {
                 let at = sections::find(&headings, &args.str("section")).map_err(|why| {
                     invalid(format!("in \"{}\": {why}", p.path))
                 })?;
-                let edited = sections::edit(content, &headings[at], how, &text);
+                let section = &headings[at];
+                // As in write_update_page: read_page cuts a long section too.
+                if how == Edit::Replace
+                    && args.opt_bool("whole") != Some(true)
+                    && content[section.start..section.end].chars().count() > DEFAULT_CONTENT_CHARS
+                {
+                    return Err(invalid(format!(
+                        "section \"{}\" of \"{}\" is longer than read_page shows at once, so replacing it could delete what you did not read; change a part with write_edit_text or a subsection, or read the rest with offset and pass whole: true",
+                        section.path(),
+                        p.path
+                    )));
+                }
+                let edited = sections::edit(content, section, how, &text);
                 let saved = save(
                     ctx,
                     &p,
@@ -670,7 +685,8 @@ pub fn tools() -> Vec<Tool> {
             handler: handler!(|ctx, args| {
                 let p = with_page(ctx, &args.str("page")).await?;
                 stale(&p, &args.str("version"))?;
-                let parent = args.opt_str("parent");
+                // An empty parent is one left out; "/" is the top level.
+                let parent = args.opt_str("parent").filter(|p| !p.is_empty());
                 let target = parent_id(ctx, parent.as_deref()).await?;
                 let moving = parent.is_some();
                 let (title, new_slug) = (args.opt_str("title"), args.opt_str("slug"));

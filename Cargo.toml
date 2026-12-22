@@ -23,6 +23,7 @@ path = "src/main.rs"
 base64 = "0.23"
 mcp-den = "0.1"
 percent-encoding = "2.3"
+pulldown-cmark = { version = "0.13.6", default-features = false }
 regex = "1.13"
 # aws-lc-rs for X25519MLKEM768 (post-quantum) key exchange, which rustls prefers with
 # prefer-post-quantum. Static musl builds need musl-gcc (see release.yml and the Dockerfile).
