@@ -3,7 +3,7 @@
 Versions follow [Semantic Versioning](https://semver.org/). The version lives in
 `Cargo.toml`.
 
-## Unreleased
+## 2.2.0 — 2026-12-22
 
 - **Fix:** a code fence opened on a list line (``- ```sh``) is recognised, so
   headings after it are found again; before, `write_edit_section` could delete

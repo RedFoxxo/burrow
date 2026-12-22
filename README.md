@@ -82,12 +82,12 @@ then check with `burrow --version`.
 
 | Variable | Effect |
 |---|---|
-| `BURROW_VERSION` | Install a given release, e.g. `BURROW_VERSION=2.1.0` |
+| `BURROW_VERSION` | Install a given release, e.g. `BURROW_VERSION=2.2.0` |
 | `BURROW_INSTALL_DIR` | Install into another folder |
 | `BURROW_NO_MODIFY_PATH=1` | Leave your `PATH` alone |
 
-For example `curl -fsSL …/install.sh | BURROW_VERSION=2.1.0 sh`, or in
-PowerShell `$env:BURROW_VERSION = '2.1.0'` before `irm … | iex`.
+For example `curl -fsSL …/install.sh | BURROW_VERSION=2.2.0 sh`, or in
+PowerShell `$env:BURROW_VERSION = '2.2.0'` before `irm … | iex`.
 
 ### Claude Desktop
 
@@ -133,7 +133,7 @@ attestation if you need that.
 
 - 🦀 With Rust: `cargo install burrow-mcp --locked` (the crate is `burrow-mcp`;
   the program is `burrow`), or
-  `cargo install --git https://github.com/RedFoxxo/burrow --tag v2.1.0 --locked`.
+  `cargo install --git https://github.com/RedFoxxo/burrow --tag v2.2.0 --locked`.
 - 🐳 Docker: `docker build -t burrow .` in a clone, then
   `docker run -i --rm -e LEAFWIKI_URL -e LEAFWIKI_USERNAME -e LEAFWIKI_PASSWORD burrow`.
 
