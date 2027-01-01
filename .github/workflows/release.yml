@@ -75,7 +75,7 @@ jobs:
           # x64 macOS builds on an arm64 runner; Rosetta runs it.
           "dist/${{ matrix.asset }}" --version | tee version.txt
           grep -qx "burrow ${{ needs.version.outputs.version }}" version.txt
-      - uses: actions/attest-build-provenance@v3
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/${{ matrix.asset }}
       - uses: actions/upload-artifact@v7
@@ -101,7 +101,7 @@ jobs:
       - run: sh mcpb/build.sh "${{ needs.version.outputs.version }}" dist burrow.mcpb
       # As Claude Desktop extracts it on macOS: no execute bits, quarantine flag set.
       - run: sh mcpb/smoke.sh burrow.mcpb
-      - uses: actions/attest-build-provenance@v3
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: burrow.mcpb
       - uses: actions/upload-artifact@v7
